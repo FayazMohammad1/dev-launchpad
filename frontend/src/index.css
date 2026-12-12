@@ -1,3 +1,23 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+.theme-light .bg-\[\#0d1117\] { background-color: #f8fafc !important; }
+.theme-light .bg-\[\#0f1319\] { background-color: #f1f5f9 !important; }
+.theme-light .bg-\[\#161b22\] { background-color: #ffffff !important; }
+.theme-light .bg-\[\#1a1f26\] { background-color: #f1f5f9 !important; }
+.theme-light .bg-\[\#1e1e1e\] { background-color: #f8fafc !important; }
+.theme-light .bg-\[\#252526\] { background-color: #e2e8f0 !important; }
+.theme-light .bg-\[\#21262d\]:hover { background-color: #e2e8f0 !important; }
+.theme-light .border-\[\#30363d\],
+.theme-light .border-\[\#2b323d\],
+.theme-light .border-\[\#3e3e42\] { border-color: #cbd5e1 !important; }
+.theme-light .text-white { color: #0f172a !important; }
+.theme-light .bg-blue-600.text-white,
+.theme-light .bg-green-600.text-white { color: #ffffff !important; }
+.theme-light .text-gray-200,
+.theme-light .text-gray-300 { color: #334155 !important; }
+.theme-light .text-gray-400 { color: #475569 !important; }
+.theme-light .text-gray-500 { color: #64748b !important; }
+.theme-light input,
+.theme-light textarea { color: #0f172a; }

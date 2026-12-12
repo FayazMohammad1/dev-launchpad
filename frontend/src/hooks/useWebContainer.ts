@@ -172,6 +172,7 @@ export function useWebContainer(
       console.log('[useWebContainer] no container yet, skipping file operations');
       return;
     }
+    const container = webContainer;
 
     async function writeFiles() {
       try {
@@ -200,17 +201,28 @@ export function useWebContainer(
             if (parts.length > 1) {
               const dirPath = parts.slice(0, -1).join('/');
               try {
-                await webContainer.fs.mkdir(dirPath, { recursive: true });
+                await container.fs.mkdir(dirPath, { recursive: true });
               } catch {
                 // Directory might already exist
               }
             }
 
             // Write file
-            await webContainer.fs.writeFile(fullPath, contents as string);
+            await container.fs.writeFile(fullPath, contents as string);
             console.log('[useWebContainer] wrote file:', fullPath);
           } catch (err) {
             console.error('[useWebContainer] failed to write file:', fullPath, err);
+          }
+        }
+
+        // Remove files that were deleted or renamed in the editor.
+        for (const previousPath of lastMountedFiles) {
+          if (!currentFiles.has(previousPath)) {
+            try {
+              await container.fs.rm(previousPath);
+            } catch (err) {
+              console.error('[useWebContainer] failed to remove file:', previousPath, err);
+            }
           }
         }
 
@@ -222,7 +234,7 @@ export function useWebContainer(
         );
 
         try {
-          const rootFiles = await webContainer.fs.readdir('/');
+          const rootFiles = await container.fs.readdir('/');
           console.log('[useWebContainer] root contents:', rootFiles);
         } catch {
           /* ignore */

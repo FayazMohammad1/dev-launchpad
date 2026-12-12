@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Eye, Code, Database, Settings, Github, Upload, Download } from 'lucide-react';
+import { ArrowLeft, Eye, Code, Database, Settings, Github, Upload, Download, Sun, Moon } from 'lucide-react';
 import JSZip from 'jszip';
 import { Panel, PanelGroup, PanelResizeHandle, ImperativePanelHandle } from 'react-resizable-panels';
 
@@ -14,9 +14,12 @@ import { useTerminalOutput } from '../hooks/useTerminalOutput';
 import parseBoltArtifact from '../lib/boltParser';
 import { CHAT_URL } from '../lib/config';
 
-interface WorkspaceProps {}
-
 type ViewMode = 'code' | 'preview' | 'database' | 'settings';
+type Theme = 'dark' | 'light';
+interface WorkspaceProps {
+  theme: Theme;
+  onThemeToggle: () => void;
+}
 
 type ChatMessage = {
   role: 'user' | 'model';
@@ -26,7 +29,7 @@ type ChatMessage = {
 const EXPLORER_COLLAPSE_THRESHOLD = 8;
 const TERMINAL_COLLAPSE_THRESHOLD = 8;
 
-function Workspace(_: WorkspaceProps) {
+function Workspace({ theme, onThemeToggle }: WorkspaceProps) {
   const location = useLocation();
   const navigate = useNavigate();
   const prompt = (location.state && (location.state as any).prompt) || '';
@@ -34,7 +37,7 @@ function Workspace(_: WorkspaceProps) {
   const template = (location.state && (location.state as any).template) || null;
   const chat = (location.state && (location.state as any).chat) || null;
 
-  const [viewMode, setViewMode] = useState<ViewMode>('codes');
+  const [viewMode, setViewMode] = useState<ViewMode>('code');
   const [selectedFile, setSelectedFile] = useState<string>('src/App.tsx');
   const [projectFiles, setProjectFiles] = useState<Record<string, string>>(
     () => initialFiles || {}
@@ -43,6 +46,9 @@ function Workspace(_: WorkspaceProps) {
   const terminalPanelRef = useRef<ImperativePanelHandle | null>(null);
   const [lastExplorerSize, setLastExplorerSize] = useState<number>(22);
   const [lastTerminalSize, setLastTerminalSize] = useState<number>(25);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const savedChangesRef = useRef<Record<string, string>>({});
+  const deletedFilesRef = useRef<Set<string>>(new Set());
 
   const { terminalOutput } = useTerminalOutput(projectFiles);
 
@@ -103,9 +109,52 @@ function Workspace(_: WorkspaceProps) {
     setProjectFiles((prev) => ({ ...prev, [path]: content }));
   };
 
+  const handleSaveFile = async (path: string, content: string) => {
+    if (!webContainer || !isBootReady) {
+      throw new Error('WebContainer is not ready yet.');
+    }
+
+    const parentPath = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
+    if (parentPath) await webContainer.fs.mkdir(parentPath, { recursive: true });
+    await webContainer.fs.writeFile(path, content);
+    handleFileChange(path, content);
+    savedChangesRef.current[path] = content;
+    deletedFilesRef.current.delete(path);
+  };
+
+  const handleSelectFile = (path: string) => {
+    if (path === selectedFile) return;
+    if (hasUnsavedChanges && !window.confirm('Discard unsaved changes to this file?')) return;
+    setHasUnsavedChanges(false);
+    setSelectedFile(path);
+  };
+
+  const handleFileRename = (oldPath: string, newPath: string): boolean => {
+    if (Object.keys(projectFiles).some((path) => path === newPath || path.startsWith(`${newPath}/`))) return false;
+    if (hasUnsavedChanges && !window.confirm('Discard unsaved changes before renaming this file?')) return false;
+
+    const content = projectFiles[oldPath];
+    if (content === undefined) return false;
+    setProjectFiles((prev) => {
+      const next = { ...prev, [newPath]: content };
+      delete next[oldPath];
+      return next;
+    });
+    delete savedChangesRef.current[oldPath];
+    savedChangesRef.current[newPath] = content;
+    deletedFilesRef.current.add(oldPath);
+    setHasUnsavedChanges(false);
+    if (selectedFile === oldPath) setSelectedFile(newPath);
+    return true;
+  };
+
   const handleSendFollowUp = async (text: string): Promise<boolean> => {
     const trimmed = text.trim();
     if (!trimmed) return false;
+    if (hasUnsavedChanges) {
+      setChatError('Save your file changes before sending a follow-up.');
+      return false;
+    }
 
     const pendingUser: ChatMessage = { role: 'user', content: trimmed };
     const nextMessages = [...messages, pendingUser];
@@ -117,7 +166,13 @@ function Workspace(_: WorkspaceProps) {
       const res = await fetch(CHAT_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages: nextMessages }),
+        body: JSON.stringify({
+          messages: nextMessages,
+          modifications: {
+            files: savedChangesRef.current,
+            deleted: Array.from(deletedFilesRef.current),
+          },
+        }),
       });
 
       const data = await res.json();
@@ -137,6 +192,8 @@ function Workspace(_: WorkspaceProps) {
       if (Object.keys(newFiles).length > 0) {
         setProjectFiles((prev) => ({ ...prev, ...newFiles }));
       }
+      savedChangesRef.current = {};
+      deletedFilesRef.current.clear();
 
       return true;
     } catch (error: any) {
@@ -252,6 +309,15 @@ function Workspace(_: WorkspaceProps) {
             Download
           </button>
 
+          <button
+            onClick={onThemeToggle}
+            title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+            aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+            className="px-3 py-1.5 rounded text-gray-400 hover:text-white hover:bg-[#21262d] transition-colors"
+          >
+            {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+          </button>
+
           <button className="px-3 py-1.5 rounded bg-blue-600 hover:bg-blue-700 text-white transition-colors flex items-center gap-2">
             <Upload className="w-4 h-4" />
             Publish
@@ -307,9 +373,10 @@ function Workspace(_: WorkspaceProps) {
                   >
                     <div className="h-full bg-[#0d1117] border-r border-[#30363d]">
                       <FileExplorer
-                        onFileSelect={setSelectedFile}
+                        onFileSelect={handleSelectFile}
                         selectedFile={selectedFile}
                         files={projectFiles}
+                        onFileRename={handleFileRename}
                       />
                     </div>
                   </Panel>
@@ -327,8 +394,10 @@ function Workspace(_: WorkspaceProps) {
                       <CodeEditor
                         file={selectedFile}
                         files={projectFiles}
-                        onContentChange={handleFileChange}
-                        onFileSelect={setSelectedFile}
+                        theme={theme}
+                        onSaveFile={handleSaveFile}
+                        onDirtyChange={setHasUnsavedChanges}
+                        onFileSelect={handleSelectFile}
                       />
                     ) : viewMode === 'database' ? (
                       <div className="h-full flex items-center justify-center text-gray-400">Database view coming soon</div>

@@ -80,6 +80,24 @@ app.post("/template", async (req, res) => {
 app.post("/chat", async (req, res) => {
   const raw = req.body.messages || [];
   const messages = raw.map(toGeminiMessage);
+  const modifications = req.body.modifications as
+    | { files?: Record<string, string>; deleted?: string[] }
+    | undefined;
+
+  if (modifications && (Object.keys(modifications.files || {}).length > 0 || (modifications.deleted || []).length > 0)) {
+    const latestUserMessage = [...messages].reverse().find((message: any) => message.role === "user");
+    if (latestUserMessage) {
+      latestUserMessage.parts.push({
+        text:
+          "\n\n<bolt_file_modifications>\n" +
+          JSON.stringify({
+            files: modifications.files || {},
+            deleted: modifications.deleted || [],
+          }, null, 2) +
+          "\n</bolt_file_modifications>",
+      });
+    }
+  }
 
   try {
     const response = await ai.models.generateContent({
@@ -99,7 +117,7 @@ app.post("/chat", async (req, res) => {
   }
 });
 
-const serverPort: number = "3000";
+const serverPort = 3000;
 
 /* ---------------------------------------------------------
    SERVER START

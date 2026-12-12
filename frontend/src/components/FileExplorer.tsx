@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect } from 'react';
-import { ChevronRight, ChevronDown, Folder, FolderOpen, File, Search, FileText } from 'lucide-react';
+import { ChevronRight, ChevronDown, Folder, FolderOpen, File, Search, FileText, Pencil, Check, X } from 'lucide-react';
 
 interface FileNode {
   name: string;
@@ -12,6 +12,7 @@ interface FileExplorerProps {
   onFileSelect: (path: string) => void;
   selectedFile: string;
   files?: Record<string, string> | null;
+  onFileRename: (oldPath: string, newPath: string) => boolean;
 }
 
 interface SearchMatch {
@@ -23,7 +24,7 @@ interface SearchMatch {
 
 type TabType = 'files' | 'search';
 
-function FileExplorer({ onFileSelect, selectedFile, files }: FileExplorerProps) {
+function FileExplorer({ onFileSelect, selectedFile, files, onFileRename }: FileExplorerProps) {
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(
     new Set([])
   );
@@ -31,6 +32,9 @@ function FileExplorer({ onFileSelect, selectedFile, files }: FileExplorerProps) 
   const [searchQuery, setSearchQuery] = useState('');
   const [searchMatches, setSearchMatches] = useState<SearchMatch[]>([]);
   const [selectedMatchIndex, setSelectedMatchIndex] = useState<number>(0);
+  const [renamingPath, setRenamingPath] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+  const [renameError, setRenameError] = useState<string | null>(null);
 
   // Auto-expand folders when a file inside them is selected
   useEffect(() => {
@@ -199,7 +203,7 @@ function FileExplorer({ onFileSelect, selectedFile, files }: FileExplorerProps) 
       window.dispatchEvent(new CustomEvent('scrollToLine', { detail: { line: match.line } }));
       window.removeEventListener('editorContentLoaded', handleContentLoaded);
     };
-    
+
     window.addEventListener('editorContentLoaded', handleContentLoaded);
     
     // Fallback timeout in case event doesn't fire
@@ -207,6 +211,30 @@ function FileExplorer({ onFileSelect, selectedFile, files }: FileExplorerProps) 
       window.removeEventListener('editorContentLoaded', handleContentLoaded);
       window.dispatchEvent(new CustomEvent('scrollToLine', { detail: { line: match.line } }));
     }, 150);
+  };
+
+  const startRename = (node: FileNode) => {
+    setRenamingPath(node.path);
+    setRenameValue(node.name);
+    setRenameError(null);
+  };
+
+  const finishRename = () => {
+    if (!renamingPath) return;
+    const newName = renameValue.trim();
+    if (!newName || newName === '.' || newName === '..' || newName.includes('/') || newName.includes('\\')) {
+      setRenameError('Enter a filename without a path separator.');
+      return;
+    }
+
+    const parent = renamingPath.includes('/') ? renamingPath.slice(0, renamingPath.lastIndexOf('/') + 1) : '';
+    const newPath = `${parent}${newName}`;
+    if (newPath !== renamingPath && !onFileRename(renamingPath, newPath)) {
+      setRenameError('Unable to rename this file. Check for an existing name or unsaved changes.');
+      return;
+    }
+    setRenamingPath(null);
+    setRenameError(null);
   };
 
   const groupMatchesByFile = useMemo(() => {
@@ -255,16 +283,53 @@ function FileExplorer({ onFileSelect, selectedFile, files }: FileExplorerProps) 
     return (
       <div
         key={node.path}
-        onClick={() => onFileSelect(node.path)}
-        className={`flex items-center gap-2 px-2 py-1.5 hover:bg-[#21262d] cursor-pointer rounded transition-colors min-w-0 ${
+        onClick={() => renamingPath !== node.path && onFileSelect(node.path)}
+        className={`group flex items-center gap-2 px-2 py-1.5 hover:bg-[#21262d] cursor-pointer rounded transition-colors min-w-0 ${
           isSelected ? 'bg-blue-600/20 border-l-2 border-blue-500' : ''
         }`}
         style={{ paddingLeft: `${depth * 12 + 28}px` }}
       >
         <File className={`w-4 h-4 shrink-0 ${isSelected ? 'text-blue-400' : 'text-gray-400'}`} />
-        <span className={`text-sm truncate min-w-0 ${isSelected ? 'text-blue-300 font-medium' : 'text-gray-300'}`}>
-          {node.name}
-        </span>
+        {renamingPath === node.path ? (
+          <form
+            className="flex min-w-0 flex-1 items-center gap-1"
+            onSubmit={(event) => {
+              event.preventDefault();
+              finishRename();
+            }}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <input
+              autoFocus
+              aria-label="New filename including extension"
+              value={renameValue}
+              onChange={(event) => setRenameValue(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') setRenamingPath(null);
+              }}
+              className="min-w-0 flex-1 rounded bg-[#0f1319] px-1 text-sm text-white outline-none"
+            />
+            <button type="submit" aria-label="Confirm rename" className="text-green-400"><Check className="h-4 w-4" /></button>
+            <button type="button" aria-label="Cancel rename" onClick={() => setRenamingPath(null)} className="text-gray-400"><X className="h-4 w-4" /></button>
+          </form>
+        ) : (
+          <>
+            <span className={`text-sm truncate min-w-0 flex-1 ${isSelected ? 'text-blue-300 font-medium' : 'text-gray-300'}`}>
+              {node.name}
+            </span>
+            <button
+              onClick={(event) => {
+                event.stopPropagation();
+                startRename(node);
+              }}
+              aria-label={`Rename ${node.name}`}
+              title="Rename file (include the extension)"
+              className="hidden group-hover:inline-flex text-gray-400 hover:text-white"
+            >
+              <Pencil className="h-3.5 w-3.5" />
+            </button>
+          </>
+        )}
       </div>
     );
   };
@@ -324,6 +389,12 @@ function FileExplorer({ onFileSelect, selectedFile, files }: FileExplorerProps) 
 
       {/* Content Area */}
       <div className="flex-1 overflow-y-auto p-2">
+        {renameError && (
+          <div className="mb-2 flex items-center justify-between text-xs text-red-400" role="alert">
+            {renameError}
+            <button onClick={() => setRenameError(null)} aria-label="Dismiss rename error"><X className="h-3 w-3" /></button>
+          </div>
+        )}
         {activeTab === 'files' ? (
           <>
             <div className="mb-2 px-2 py-1">

@@ -88,6 +88,8 @@ You are Bolt, an expert AI assistant and exceptional senior software developer w
   </${MODIFICATIONS_TAG_NAME}>
 </diff_spec>
 
+The latest user message may include a <bolt_file_modifications> JSON block with saved file contents and deleted paths. Treat those saved contents as the current source of truth, preserve their changes unless asked otherwise, and do not recreate paths listed as deleted.
+
 <plan_generation>
   CRITICAL: Before creating the artifact, you MUST provide:
   

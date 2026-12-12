@@ -1,12 +1,14 @@
 import Editor from "@monaco-editor/react";
-import { Copy, Check, ChevronRight, File as FileIcon } from "lucide-react";
+import { Copy, Check, ChevronRight, File as FileIcon, Save } from "lucide-react";
 import { useState, useEffect, useRef } from "react";
 import type { editor } from 'monaco-editor';
 
 interface CodeEditorProps {
   file: string;
   files?: Record<string, string> | null;
-  onContentChange?: (path: string, content: string) => void;
+  theme: "dark" | "light";
+  onSaveFile: (path: string, content: string) => Promise<void>;
+  onDirtyChange: (dirty: boolean) => void;
   onFileSelect?: (path: string) => void;
 }
 
@@ -16,11 +18,13 @@ interface BreadcrumbItem {
   isFolder: boolean;
 }
 
-function CodeEditor({ file, files, onContentChange, onFileSelect }: CodeEditorProps) {
+function CodeEditor({ file, files, theme, onSaveFile, onDirtyChange, onFileSelect }: CodeEditorProps) {
   const [content, setContent] = useState<string>(
     (files && files[file]) || ""
   );
   const [copied, setCopied] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [showBreadcrumbDropdown, setShowBreadcrumbDropdown] = useState<number | null>(null);
   const [breadcrumbExpandedPath, setBreadcrumbExpandedPath] = useState<string>("");
   const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null);
@@ -32,6 +36,8 @@ function CodeEditor({ file, files, onContentChange, onFileSelect }: CodeEditorPr
   useEffect(() => {
     const newContent = (files && files[file]) || "";
     setContent(newContent);
+    onDirtyChange(false);
+    setSaveError(null);
     
     // Wait for editor to update with new content before handling any pending scroll
     if (editorRef.current && monacoRef.current) {
@@ -41,7 +47,7 @@ function CodeEditor({ file, files, onContentChange, onFileSelect }: CodeEditorPr
         window.dispatchEvent(new CustomEvent('editorContentLoaded'));
       }, 50);
     }
-  }, [file, files]);
+  }, [file, files?.[file], onDirtyChange]);
 
   // Listen for scroll to line events from search
   useEffect(() => {
@@ -100,7 +106,21 @@ function CodeEditor({ file, files, onContentChange, onFileSelect }: CodeEditorPr
   const handleChange = (value: string | undefined) => {
     const updated = value ?? "";
     setContent(updated);
-    onContentChange?.(file, updated);
+    onDirtyChange(updated !== (files?.[file] ?? ""));
+    setSaveError(null);
+  };
+
+  const handleSave = async () => {
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await onSaveFile(file, content);
+      onDirtyChange(false);
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : "Unable to save file");
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleCopy = () => {
@@ -255,22 +275,35 @@ function CodeEditor({ file, files, onContentChange, onFileSelect }: CodeEditorPr
           })}
         </div>
 
-        <button
-          onClick={handleCopy}
-          className="flex items-center gap-2 px-3 py-1.5 text-sm text-gray-400 hover:text-white hover:bg-[#21262d] rounded transition-colors"
-        >
-          {copied ? (
-            <>
-              <Check className="w-4 h-4" />
-              Copied
-            </>
-          ) : (
-            <>
-              <Copy className="w-4 h-4" />
-              Copy
-            </>
+        <div className="flex items-center gap-2">
+          {saveError && <span className="text-xs text-red-400" role="alert">{saveError}</span>}
+          {content !== (files?.[file] ?? "") && (
+            <button
+              onClick={handleSave}
+              disabled={saving}
+              className="flex items-center gap-2 px-3 py-1.5 text-sm text-white bg-blue-600 hover:bg-blue-700 disabled:bg-gray-600 rounded transition-colors"
+            >
+              <Save className="w-4 h-4" />
+              {saving ? "Saving..." : "Save"}
+            </button>
           )}
-        </button>
+          <button
+            onClick={handleCopy}
+            className="flex items-center gap-2 px-3 py-1.5 text-sm text-gray-400 hover:text-white hover:bg-[#21262d] rounded transition-colors"
+          >
+            {copied ? (
+              <>
+                <Check className="w-4 h-4" />
+                Copied
+              </>
+            ) : (
+              <>
+                <Copy className="w-4 h-4" />
+                Copy
+              </>
+            )}
+          </button>
+        </div>
       </div>
 
       {/* Editor */}
@@ -279,7 +312,7 @@ function CodeEditor({ file, files, onContentChange, onFileSelect }: CodeEditorPr
           height="100%"
           language={language}
           value={content}
-          theme="vs-dark"
+          theme={theme === "light" ? "vs" : "vs-dark"}
           onChange={handleChange}
           onMount={(editor) => {
             editorRef.current = editor;
