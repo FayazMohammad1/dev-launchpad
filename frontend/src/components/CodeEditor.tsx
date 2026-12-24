@@ -1,9 +1,10 @@
-import Editor from "@monaco-editor/react";
+import Editor, { type Monaco } from "@monaco-editor/react";
 import { Copy, Check, ChevronRight, File as FileIcon, Save } from "lucide-react";
 import { useState, useEffect, useRef } from "react";
 import type { editor } from 'monaco-editor';
 
 interface CodeEditorProps {
+  readOnly?: boolean;
   file: string;
   files?: Record<string, string> | null;
   theme: "dark" | "light";
@@ -18,7 +19,7 @@ interface BreadcrumbItem {
   isFolder: boolean;
 }
 
-function CodeEditor({ file, files, theme, onSaveFile, onDirtyChange, onFileSelect }: CodeEditorProps) {
+function CodeEditor({ readOnly = false, file, files, theme, onSaveFile, onDirtyChange, onFileSelect }: CodeEditorProps) {
   const [content, setContent] = useState<string>(
     (files && files[file]) || ""
   );
@@ -29,13 +30,13 @@ function CodeEditor({ file, files, theme, onSaveFile, onDirtyChange, onFileSelec
   const [breadcrumbExpandedPath, setBreadcrumbExpandedPath] = useState<string>("");
   const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
-  const monacoRef = useRef<any>(null);
+  const monacoRef = useRef<Monaco | null>(null);
   const decorationIdsRef = useRef<string[]>([]);
 
+  const savedContent = files?.[file] ?? "";
   // Load content when file changes
   useEffect(() => {
-    const newContent = (files && files[file]) || "";
-    setContent(newContent);
+    setContent(savedContent);
     onDirtyChange(false);
     setSaveError(null);
     
@@ -47,7 +48,7 @@ function CodeEditor({ file, files, theme, onSaveFile, onDirtyChange, onFileSelec
         window.dispatchEvent(new CustomEvent('editorContentLoaded'));
       }, 50);
     }
-  }, [file, files?.[file], onDirtyChange]);
+  }, [file, savedContent, onDirtyChange]);
 
   // Listen for scroll to line events from search
   useEffect(() => {
@@ -280,7 +281,7 @@ function CodeEditor({ file, files, theme, onSaveFile, onDirtyChange, onFileSelec
           {content !== (files?.[file] ?? "") && (
             <button
               onClick={handleSave}
-              disabled={saving}
+              disabled={saving || readOnly}
               className="flex items-center gap-2 px-3 py-1.5 text-sm text-white bg-blue-600 hover:bg-blue-700 disabled:bg-gray-600 rounded transition-colors"
             >
               <Save className="w-4 h-4" />
@@ -324,7 +325,7 @@ function CodeEditor({ file, files, theme, onSaveFile, onDirtyChange, onFileSelec
             scrollBeyondLastLine: true,
             automaticLayout: true,
             tabSize: 2,
-            readOnly: false,
+            readOnly,
             wordWrap: "on",
             lineDecorationsWidth: 10,
             lineNumbersMinChars: 3,

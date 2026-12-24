@@ -1,19 +1,31 @@
+export function validPath(path: string) {
+  return !path.includes('\\') && !/\p{Cc}/u.test(path) && path.split('/').every(part =>
+    part.trim() && !['.', '..', '.git', 'node_modules', '__proto__', 'constructor', 'prototype'].includes(part)
+  );
+}
+
+export function shareable(path: string) {
+  return validPath(path) && !path.split('/').some(part =>
+    /^(?:\.data|\.github|\.npmrc|\.netrc|\.ssh|\.aws|dist|build|coverage|id_rsa|id_ed25519|credentials\.json|.*\.(?:pem|key|p12|pfx|log))$/i.test(part) ||
+    (/^\.env(?:\.|$)/i.test(part) && part !== '.env.example')
+  );
+}
+
 export function parseBoltArtifact(text: string): Record<string, string> {
   const files: Record<string, string> = {};
 
   if (!text) return files;
 
-  // Match <boltAction type="file" filePath="...">...</boltAction>
-  const fileActionRe = /<boltAction\s+type=\"file\"\s+filePath=\"([^\"]+)\">([\s\S]*?)<\/boltAction>/g;
-  let m: RegExpExecArray | null;
-
-  while ((m = fileActionRe.exec(text))) {
-    const filePath = m[1];
-    let content = m[2] || '';
-
-    // The content may include HTML-escaped entities; try to unescape common ones
-    content = content.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
-
+  const actions = text.matchAll(/<boltAction\s+([^>]+)>([\s\S]*?)<\/boltAction>/g);
+  if (text.includes('<boltArtifact') && !text.includes('</boltArtifact>')) {
+    throw new Error('Incomplete project response. Try a smaller request.');
+  }
+  for (const [, attrs, body] of actions) {
+    if (!/\btype\s*=\s*["']file["']/.test(attrs)) continue;
+    const filePath = attrs.match(/\bfilePath\s*=\s*["']([^"']+)["']/)?.[1].replace(/^\.\//, '');
+    if (!filePath || !validPath(filePath)) throw new Error('Invalid project file path.');
+    if (filePath === 'package-lock.json') continue;
+    let content = body;
     // Trim leading/trailing newlines introduced by artifact formatting
     content = content.replace(/^\n+|\n+$/g, '');
 

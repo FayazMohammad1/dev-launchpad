@@ -1,6 +1,6 @@
 # Dev Launchpad
 
-A production-ready starter for building and iterating on full-stack apps with a clean frontend + backend structure.
+Generate and edit React frontends, Node APIs and full-stack projects with Gemini. Preview them in a browser WebContainer, download a ZIP or publish to GitHub.
 
 ## What This Repo Provides
 
@@ -23,7 +23,7 @@ A production-ready starter for building and iterating on full-stack apps with a 
 
 ### Prerequisites
 
-- Node.js 18+
+- Node.js 24+ for development and the test suite
 - npm 9+
 
 ### Install
@@ -33,28 +33,44 @@ cd backend && npm install
 cd ../frontend && npm install
 ```
 
-### Run (dev)
+### Run locally
+
+Set `GEMINI_API_KEY` in `backend/.env`. The optional `GEMINI_MODEL` overrides the default model. Run the two commands in separate terminals from the repo root.
 
 ```bash
-cd backend && npm run dev
-cd ../frontend && npm run dev
+npm --prefix backend run dev
+npm --prefix frontend run dev
 ```
 
-## Environment Variables
+Open the Vite URL in Chrome. The API defaults to port 3000. If you change backend `PORT`, set `VITE_API_URL` in `frontend/.env` to match. WebContainers require a secure context or localhost and cross-origin isolation. When hosting the frontend, send `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`.
 
-If the backend requires environment variables, create a .env file in backend/.
-If the frontend requires environment variables, create a .env file in frontend/.
+### Generate and preview
 
-Keep secrets out of version control.
+Choose automatic detection or select a project type. Open Preview to install dependencies and start the root dev script. The terminal displays process output. The generated lockfile joins the workspace after installation.
 
-## Scripts
+- React uses Vite, TypeScript and Tailwind.
+- Node uses Express with a JSON route index at `/` and a health check at `/api/health`.
+- Full stack serves React and Express on one port. Browser calls use relative `/api` paths. After downloading, run `npm install`, `npm run build` and `npm start` for the production build.
 
-Common scripts are available in each package.json:
+Database reads the starter’s local `.data/store.json`. It is a session snapshot, separate from the exported source files. Refreshing or leaving the workspace resets the running container. Save and export edits before leaving. Keep credentials out of prompts and generated files.
 
-- npm run dev
-- npm run build
-- npm run lint
-- npm run test (if configured)
+### GitHub publishing
+
+Select **Publish to GitHub** and review the files. The dialog creates a new personal repository, private by default. Use a short-lived GitHub token authorized to create the repository and write its contents. For fine-grained tokens see GitHub’s [repository creation permissions](https://docs.github.com/en/rest/repos/repos#create-a-repository-for-the-authenticated-user) and [Git tree permissions](https://docs.github.com/en/rest/git/trees#create-a-tree). The token goes directly to GitHub. If upload fails after creation, retry from the open dialog.
+
+The upload excludes local environment files, runtime data, workflow files and several common credential formats. It does not evaluate arbitrary .gitignore patterns. Inspect the selected files for sensitive content. Publishing uploads source code and does not deploy a live service.
+
+### Verification
+
+Run from the repository root after installing both apps. Tests use installed packages, temporary local servers and mocked GitHub and WebContainer calls. They need no API keys.
+
+```bash
+npm --prefix backend run build
+npm --prefix frontend run typecheck
+npm --prefix frontend run lint
+npm --prefix frontend run build
+node --test tests/*.test.mjs
+```
 
 ## Commit Message Guidelines
 

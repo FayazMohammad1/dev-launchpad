@@ -10,7 +10,7 @@ interface StepsProps {
   prompt: string;
   files?: Record<string, string> | null;
   uiPrompts?: string[];
-  chat?: any;
+  chat?: { response?: string; text?: string };
   messages?: ConversationMessage[];
   onSendMessage?: (message: string) => Promise<boolean>;
   sending?: boolean;
@@ -23,7 +23,7 @@ interface StepItem {
   status: 'completed' | 'in-progress' | 'pending';
 }
 
-function Steps({ prompt, files, uiPrompts, chat, messages = [], onSendMessage, sending = false, error }: StepsProps) {
+function Steps({ prompt, files, chat, messages = [], onSendMessage, sending = false, error }: StepsProps) {
   const [messageInput, setMessageInput] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
 
@@ -43,7 +43,7 @@ function Steps({ prompt, files, uiPrompts, chat, messages = [], onSendMessage, s
     if (allMessages.length === 0 && prompt) {
       allMessages.unshift({ role: 'user', content: prompt });
       if (chat?.response || chat?.text) {
-        allMessages.push({ role: 'model', content: chat.response || chat.text });
+        allMessages.push({ role: 'model', content: chat.response || chat.text || '' });
       }
     }
 
@@ -59,7 +59,7 @@ function Steps({ prompt, files, uiPrompts, chat, messages = [], onSendMessage, s
       );
     };
 
-    allMessages.forEach((msg, idx) => {
+    allMessages.forEach((msg) => {
       if (msg.role === 'user') {
         // Skip template prompts, only show actual user messages
         if (!isTemplatePrompt(msg.content || '')) {
@@ -175,6 +175,7 @@ function Steps({ prompt, files, uiPrompts, chat, messages = [], onSendMessage, s
 
     if (!ok) {
       // Set error message if sending fails
+      setMessageInput(text);
       setLocalError('Failed to send message');
     } else {
       // Optionally, clear the error if message is sent successfully
@@ -275,7 +276,7 @@ function Steps({ prompt, files, uiPrompts, chat, messages = [], onSendMessage, s
 
       {/* Follow-up input at bottom */}
       <div className="border-t border-[#30363d] p-4 space-y-2">
-        {localError && <p className="text-xs text-red-400">{localError}</p>}
+        {(error || localError) && <p className="text-xs text-red-400">{error || localError}</p>}
         <textarea
           value={messageInput}
           onChange={(e) => setMessageInput(e.target.value)}

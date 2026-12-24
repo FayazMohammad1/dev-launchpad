@@ -3,7 +3,7 @@ import cors from "cors";
 import dotenv from "dotenv";
 import { GoogleGenAI, createUserContent } from "@google/genai";
 
-import { BASE_PROMPT, getSystemPrompt } from "./prompts.js";
+import { BASE_PROMPT, getSystemPrompt, guidance } from "./prompts.js";
 import { basePrompt as nodeBasePrompt } from "./defaults/node.js";
 import { basePrompt as reactBasePrompt } from "./defaults/react.js";
 import { basePrompt as fullstackBasePrompt } from "./defaults/fullstack.js";
@@ -12,7 +12,7 @@ dotenv.config();
 
 const app = express();
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: "5mb" }));
 
 if (!process.env.GEMINI_API_KEY) {
   throw new Error("GEMINI_API_KEY is missing in .env file");
@@ -22,55 +22,43 @@ const ai = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
 });
 
+const templates = { react: reactBasePrompt, node: nodeBasePrompt, fullstack: fullstackBasePrompt };
+const model = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+
+function projectType(value: unknown): keyof typeof templates | undefined {
+  if (typeof value !== "string") return;
+  const type = value.trim().toLowerCase().replace(/['"`]/g, "");
+  if (type === "react" || type === "node" || type === "fullstack") return type;
+}
+
 app.post("/template", async (req, res) => {
-  const prompt = req.body.prompt;
-
+  const prompt = req.body?.prompt;
+  if (typeof prompt !== "string" || !prompt.trim()) {
+    return res.status(400).json({ error: "Describe the project first." });
+  }
   try {
-    const detect = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
-      contents: createUserContent(prompt),
-      config: {
-        systemInstruction:
-          "Return EXACTLY one word: 'node', 'react', or 'fullstack'. " +
-          "Choose 'fullstack' if BOTH backend and frontend are needed. " +
-          "NEVER return anything else.",
-        thinkingConfig: { thinkingBudget: 0 }, // Optional: disables thinking for speed
-      },
+    let type = projectType(req.body.projectType);
+    if (!type) {
+      const result = await ai.models.generateContent({
+        model,
+        contents: createUserContent(prompt),
+        config: {
+          systemInstruction: "Return one word. node for backend-only, server or REST API requests. fullstack for UI plus server, authentication, database or persistent shared data. react for frontend, static sites or client-only apps.",
+          ...(model === "gemini-2.5-flash" ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+        },
+      });
+      type = projectType(result.text);
+    }
+    if (!type) return res.status(422).json({ error: "Please select a project type." });
+    const starter = templates[type];
+    return res.json({
+      projectType: type,
+      prompts: [
+        ...(type === "node" ? [] : [BASE_PROMPT]),
+        guidance[type] + "\nThese starter files are already mounted. Return only changed and new files.\n" + starter,
+      ],
+      uiPrompts: [starter],
     });
-
-    const answer = detect.text;
-    console.log("Detected project type:", answer);
-
-    if (answer === "react") {
-      return res.json({
-        prompts: [
-          BASE_PROMPT, `Return all these files in output along with the new code generated. Here is an artifact that contains all files of the project visible to you.\nConsider the contents of ALL files in the project.\n\n${reactBasePrompt}\n\nHere is a list of files that exist on the file system but are not being shown to you: - .gitignore - package-lock.json - .env\nYou MUST still generate and include these files in the final output.\nRules for these hidden files:\n1) .gitignore - Ignore node_modules, build outputs (dist, build), environment files, logs, and OS/editor files. - Follow best practices for a modern React (Vite) project.\n2) package-lock.json - This file exists but MUST NOT be generated manually. It will be automatically created by npm install. DO NOT include its contents in the output. The frontend will capture and include it after running npm install in WebContainer.\n3) .env  - Store environment variables if used in project, if not empty file. - Do NOT hardcode secrets in source files.\nTreat this as a production-ready React application.`,
-        ],
-        uiPrompts: [reactBasePrompt],
-      });
-    }
-
-    if (answer === "node") {
-      return res.json({
-        prompts: [
-          `Return all these files in output along with the new code generated. Here is an artifact that contains all files of the project visible to you.\nConsider the contents of ALL files in the project.\n\n${nodeBasePrompt}\n\nHere is a list of files that exist on the file system but are not being shown to you: - .gitignore - package-lock.json - .env\nYou MUST still generate and include these files in the final output. Rules for these hidden files:\n1) .gitignore  - Ignore node_modules, build outputs, logs, environment files, and OS/editor files. - Follow best practices for a production Node.js backend.\n2) package-lock.json  - This file exists but MUST NOT be generated manually. It will be automatically created by npm install. DO NOT include its contents in the output. The frontend will capture and include it after running npm install in WebContainer.\n3) .env  - Store sensitive configuration such as PORT, database URLs, API keys, and secrets if used in project, if not empty file. - Never hardcode secrets in source code.\nTreat this as a production-ready Node.js application.`,
-        ],
-        uiPrompts: [nodeBasePrompt],
-      });
-    }
-
-    if (answer === "fullstack") {
-      return res.json({
-        prompts: [
-          BASE_PROMPT, `Return all these files in output along with the new code generated. Here is an artifact that contains all files of the project visible to you.\nConsider the contents of ALL files in the project.\n\n${fullstackBasePrompt}\n\nHere is a list of files that exist on the file system but are not being shown to you:\n\n  - .gitignore\n  - package-lock.json (will be auto-generated by npm install in WebContainer - do NOT generate this manually)\n`,
-        ],
-        uiPrompts: [fullstackBasePrompt],
-      });
-    }
-
-    return res
-      .status(400)
-      .json({ error: "Unknown project type detected: " + answer });
   } catch (err) {
     console.error("Error in /template:", err);
     return res.status(500).json({ error: "Template generation failed" });
@@ -78,7 +66,12 @@ app.post("/template", async (req, res) => {
 });
 
 app.post("/chat", async (req, res) => {
-  const raw = req.body.messages || [];
+  const raw = req.body?.messages;
+  if (!Array.isArray(raw) || !raw.length || raw.some(item =>
+    !item || (item.role && !["user", "model"].includes(item.role)) ||
+    !(typeof item.content === "string" || typeof item.text === "string" ||
+      (Array.isArray(item.parts) && item.parts.every((part: { text?: unknown }) => typeof part?.text === "string")))
+  )) return res.status(400).json({ error: "Provide valid chat messages." });
   const messages = raw.map(toGeminiMessage);
   const modifications = req.body.modifications as
     | { files?: Record<string, string>; deleted?: string[] }
@@ -101,15 +94,17 @@ app.post("/chat", async (req, res) => {
 
   try {
     const response = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
+      model,
       contents: messages,
       config: {
-        systemInstruction: getSystemPrompt(),
-        thinkingConfig: { thinkingBudget: 0 },
+        systemInstruction: getSystemPrompt(projectType(req.body.projectType)),
+        ...(model === "gemini-2.5-flash" ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
       },
     });
 
-    console.log(response.text);
+    if (!response.text || response.candidates?.[0]?.finishReason === "MAX_TOKENS") {
+      return res.status(502).json({ error: "Incomplete generation. Try a smaller request." });
+    }
     res.json({ response: response.text });
   } catch (err) {
     console.error("Error in /chat:", err);
@@ -117,13 +112,13 @@ app.post("/chat", async (req, res) => {
   }
 });
 
-const serverPort = 3000;
+const serverPort = Number(process.env.PORT || 3000);
 
 /* ---------------------------------------------------------
    SERVER START
 --------------------------------------------------------- */
 app.listen(serverPort, () => {
-  console.log("Server running on port 3000");
+  console.log("Server running on port", serverPort);
 });
 
 function toGeminiMessage(input: any) {

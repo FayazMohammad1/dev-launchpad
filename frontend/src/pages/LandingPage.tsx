@@ -6,12 +6,13 @@ import parseBoltArtifact from '../lib/boltParser';
 
 function LandingPage() {
   const [prompt, setPrompt] = useState('');
+  const [projectType, setProjectType] = useState('auto');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const navigate = useNavigate();
 
   const handleSubmit = async () => {
-    if (!prompt.trim()) return;
+    if (loading || !prompt.trim()) return;
 
     setLoading(true);
     setError(null);
@@ -20,7 +21,7 @@ function LandingPage() {
       const res = await fetch(TEMPLATE_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt }),
+        body: JSON.stringify({ prompt, projectType }),
       });
 
       const data = await res.json();
@@ -34,7 +35,7 @@ function LandingPage() {
       // Assemble messages for /chat: include all template prompts then the user prompt
       const messages: Array<{ role: string; content: string }> = [];
       if (Array.isArray(data?.prompts)) {
-        data.prompts.forEach((p: any) => {
+        data.prompts.forEach((p: string) => {
           messages.push({ role: 'user', content: String(p) });
         });
       }
@@ -42,30 +43,19 @@ function LandingPage() {
       messages.push({ role: 'user', content: prompt });
 
       // Call /chat
-      let chatResponseBody: any = null;
-      try {
-        const chatRes = await fetch(CHAT_URL, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ messages }),
-        });
-
-        chatResponseBody = await chatRes.json();
-
-        if (!chatRes.ok) {
-          setError(chatResponseBody?.error || 'Chat generation failed');
-          setLoading(false);
-          return;
-        }
-      } catch (err: any) {
-        setError(err?.message || 'Chat network error');
-        setLoading(false);
-        return;
-      }
+      const chatRes = await fetch(CHAT_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messages, projectType: data.projectType }),
+      });
+      const chatResponseBody = await chatRes.json();
+      if (!chatRes.ok) throw new Error(chatResponseBody?.error || 'Chat generation failed');
 
       // Parse files from chat response (expected boltArtifact)
       const responseText = chatResponseBody?.response || chatResponseBody?.text || '';
       const chatFiles = parseBoltArtifact(responseText);
+
+      if (!Object.keys(chatFiles).length) throw new Error('No project files returned. Try a more specific request.');
 
       // Parse files from template uiPrompts
       const templateFiles: Record<string, string> = {};
@@ -81,8 +71,8 @@ function LandingPage() {
 
       // Navigate to builder and pass prompt + template + chat + merged files
       navigate('/builder', { state: { prompt, template: data, chat: chatResponseBody, files: mergedFiles } });
-    } catch (err: any) {
-      setError(err?.message || 'Network error');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Network error');
     } finally {
       setLoading(false);
     }
@@ -111,10 +101,19 @@ function LandingPage() {
         </div>
 
         <div className="bg-[#161b22] rounded-lg border border-[#30363d] p-6 mb-8">
-          <textarea
+          <div role="group" aria-label="Project type" className="flex flex-wrap gap-2 mb-4">
+            {Object.entries({ auto: 'Auto detect', react: 'React frontend', node: 'Node API', fullstack: 'Full stack' }).map(([value, label]) => (
+              <button key={value} disabled={loading} aria-pressed={projectType === value}
+                onClick={() => setProjectType(value)}
+                className={`rounded-md px-3 py-2 text-sm ${projectType === value ? 'bg-blue-600 text-white' : 'text-gray-400 hover:bg-[#21262d]'}`}>
+                {label}
+              </button>
+            ))}
+          </div>
+          <textarea disabled={loading}
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
-            onKeyPress={handleKeyPress}
+            onKeyDown={handleKeyPress}
             placeholder="Describe the app you want to build..."
             className="w-full bg-[#0d1117] text-white border border-[#30363d] rounded-lg p-4 min-h-[150px] resize-none focus:outline-none focus:border-blue-500 transition-colors placeholder-gray-500"
           />
@@ -135,7 +134,7 @@ function LandingPage() {
           </div>
         </div>
 
-        <div className="grid grid-cols-3 gap-6">
+        <div className="grid sm:grid-cols-3 gap-6">
           <div className="bg-[#161b22] border border-[#30363d] rounded-lg p-6">
             <div className="flex items-center gap-3 mb-3">
               <div className="w-10 h-10 rounded-full bg-blue-500/20 flex items-center justify-center">

@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useRef, useState, useMemo, useEffect } from 'react';
 import { ChevronRight, ChevronDown, Folder, FolderOpen, File, Search, FileText, Pencil, Check, X } from 'lucide-react';
 
 interface FileNode {
@@ -36,19 +36,18 @@ function FileExplorer({ onFileSelect, selectedFile, files, onFileRename }: FileE
   const [renameValue, setRenameValue] = useState('');
   const [renameError, setRenameError] = useState<string | null>(null);
 
+  const select = useRef(onFileSelect);
+  useEffect(() => { select.current = onFileSelect; }, [onFileSelect]);
+
   // Auto-expand folders when a file inside them is selected
   useEffect(() => {
     if (selectedFile && selectedFile.includes('/')) {
       const parts = selectedFile.split('/');
-      const newExpanded = new Set(expandedFolders);
-      let currentPath = '';
-      
-      for (let i = 0; i < parts.length - 1; i++) {
-        currentPath = currentPath ? `${currentPath}/${parts[i]}` : parts[i];
-        newExpanded.add(currentPath);
-      }
-      
-      setExpandedFolders(newExpanded);
+      setExpandedFolders(previous => {
+        const next = new Set(previous);
+        for (let i = 1; i < parts.length; i++) next.add(parts.slice(0, i).join('/'));
+        return next;
+      });
     }
   }, [selectedFile]);
 
@@ -62,7 +61,7 @@ function FileExplorer({ onFileSelect, selectedFile, files, onFileRename }: FileE
   };
 
   const fileStructure: FileNode[] = useMemo(() => {
-    const map: Record<string, FileNode> = {};
+    const map: Record<string, FileNode> = Object.create(null);
 
     // Get paths from provided files
     const paths = Object.keys(files || {});
@@ -147,7 +146,7 @@ function FileExplorer({ onFileSelect, selectedFile, files, onFileRename }: FileE
       // Auto-select first match
       if (matches.length > 0) {
         const firstMatch = matches[0];
-        onFileSelect(firstMatch.filePath);
+        select.current(firstMatch.filePath);
         
         // Wait for editor content to load before scrolling
         const handleContentLoaded = () => {
@@ -196,7 +195,7 @@ function FileExplorer({ onFileSelect, selectedFile, files, onFileRename }: FileE
 
   const handleMatchSelect = (match: SearchMatch, index: number) => {
     setSelectedMatchIndex(index);
-    onFileSelect(match.filePath);
+    select.current(match.filePath);
     
     // Wait for editor content to load before scrolling
     const handleContentLoaded = () => {

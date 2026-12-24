@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState, useRef } from 'react';
+import { useCallback, useMemo, useState, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Eye, Code, Database, Settings, Github, Upload, Download, Sun, Moon } from 'lucide-react';
+import { ArrowLeft, Eye, Code, Database, Settings, Github, Download, Sun, Moon } from 'lucide-react';
 import JSZip from 'jszip';
 import { Panel, PanelGroup, PanelResizeHandle, ImperativePanelHandle } from 'react-resizable-panels';
 
@@ -10,8 +10,9 @@ import CodeEditor from '../components/CodeEditor';
 import Terminal from '../components/Terminal';
 import Preview from '../components/Preview';
 import { useWebContainer } from '../hooks/useWebContainer';
-import { useTerminalOutput } from '../hooks/useTerminalOutput';
-import parseBoltArtifact from '../lib/boltParser';
+import GitHubDialog from '../components/GitHubDialog';
+import DatabaseView from '../components/Database';
+import parseBoltArtifact, { shareable, validPath } from '../lib/boltParser';
 import { CHAT_URL } from '../lib/config';
 
 type ViewMode = 'code' | 'preview' | 'database' | 'settings';
@@ -32,13 +33,15 @@ const TERMINAL_COLLAPSE_THRESHOLD = 8;
 function Workspace({ theme, onThemeToggle }: WorkspaceProps) {
   const location = useLocation();
   const navigate = useNavigate();
-  const prompt = (location.state && (location.state as any).prompt) || '';
-  const initialFiles = (location.state && (location.state as any).files) || null;
-  const template = (location.state && (location.state as any).template) || null;
-  const chat = (location.state && (location.state as any).chat) || null;
+  const { prompt = '', files: initialFiles, template, chat } = (location.state ?? {}) as {
+    prompt?: string;
+    files?: Record<string, string>;
+    template?: { projectType: string; prompts: string[]; uiPrompts: string[] };
+    chat?: { response?: string; text?: string };
+  };
 
-  const [viewMode, setViewMode] = useState<ViewMode>('code');
-  const [selectedFile, setSelectedFile] = useState<string>('src/App.tsx');
+  const [viewMode, changeView] = useState<ViewMode>('code');
+  const [selectedFile, setSelectedFile] = useState<string>(initialFiles?.['src/App.tsx'] !== undefined ? 'src/App.tsx' : 'server/index.js');
   const [projectFiles, setProjectFiles] = useState<Record<string, string>>(
     () => initialFiles || {}
   );
@@ -50,13 +53,22 @@ function Workspace({ theme, onThemeToggle }: WorkspaceProps) {
   const savedChangesRef = useRef<Record<string, string>>({});
   const deletedFilesRef = useRef<Set<string>>(new Set());
 
-  const { terminalOutput } = useTerminalOutput(projectFiles);
+  const [publishOpen, setPublishOpen] = useState(false);
+  const [run, setRun] = useState(false);
+  const setViewMode = (mode: ViewMode) => {
+    if (mode !== 'code' && hasUnsavedChanges) {
+      if (!window.confirm('Discard unsaved changes before switching views?')) return;
+      setHasUnsavedChanges(false);
+    }
+    if (mode === 'preview') setRun(true);
+    changeView(mode);
+  };
 
   const initialMessages = useMemo<ChatMessage[]>(() => {
     const seeded: ChatMessage[] = [];
 
     if (Array.isArray(template?.prompts)) {
-      template.prompts.forEach((p: any) => {
+      template.prompts.forEach((p: string) => {
         seeded.push({ role: 'user', content: String(p) });
       });
     }
@@ -76,48 +88,19 @@ function Workspace({ theme, onThemeToggle }: WorkspaceProps) {
   const [sending, setSending] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
 
-  const { webContainer, bootError, isBootReady } = useWebContainer(projectFiles);
-
-  // Log boot issues to console only (UI overlay disabled per request)
-  useEffect(() => {
-    if (bootError) {
-      console.error('WebContainer boot error:', bootError);
-    }
-  }, [bootError]);
-
-  useEffect(() => {
-    function handleLockfile(e: Event) {
-      const { path, contents } = (e as CustomEvent).detail;
-      console.log('[workspace] received generated lockfile');
-
-      setProjectFiles((prev) => ({
-        ...(prev || {}),
-        [path]: contents,
-      }));
-    }
-
-    window.addEventListener('webcontainer:lockfile', handleLockfile);
-    return () =>
-      window.removeEventListener('webcontainer:lockfile', handleLockfile);
+  const onLock = useCallback((contents: string, manifest: string) => {
+    setProjectFiles(prev => prev['package.json'] === manifest && prev['package-lock.json'] !== contents
+      ? { ...prev, 'package-lock.json': contents } : prev);
   }, []);
+  const { container, status, output, restart } = useWebContainer(projectFiles, run, onLock);
 
   const handleBack = () => {
-    navigate('/');
-  };
-
-  const handleFileChange = (path: string, content: string) => {
-    setProjectFiles((prev) => ({ ...prev, [path]: content }));
+    if (window.confirm('Leave this workspace? Download or publish your project first to keep your changes.')) navigate('/');
   };
 
   const handleSaveFile = async (path: string, content: string) => {
-    if (!webContainer || !isBootReady) {
-      throw new Error('WebContainer is not ready yet.');
-    }
-
-    const parentPath = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
-    if (parentPath) await webContainer.fs.mkdir(parentPath, { recursive: true });
-    await webContainer.fs.writeFile(path, content);
-    handleFileChange(path, content);
+    if (sending) throw new Error('Wait for the current generation to finish before saving.');
+    setProjectFiles(prev => ({ ...prev, [path]: content }));
     savedChangesRef.current[path] = content;
     deletedFilesRef.current.delete(path);
   };
@@ -130,6 +113,7 @@ function Workspace({ theme, onThemeToggle }: WorkspaceProps) {
   };
 
   const handleFileRename = (oldPath: string, newPath: string): boolean => {
+    if (sending || !validPath(newPath)) return false;
     if (Object.keys(projectFiles).some((path) => path === newPath || path.startsWith(`${newPath}/`))) return false;
     if (hasUnsavedChanges && !window.confirm('Discard unsaved changes before renaming this file?')) return false;
 
@@ -143,6 +127,7 @@ function Workspace({ theme, onThemeToggle }: WorkspaceProps) {
     delete savedChangesRef.current[oldPath];
     savedChangesRef.current[newPath] = content;
     deletedFilesRef.current.add(oldPath);
+    deletedFilesRef.current.delete(newPath);
     setHasUnsavedChanges(false);
     if (selectedFile === oldPath) setSelectedFile(newPath);
     return true;
@@ -158,7 +143,7 @@ function Workspace({ theme, onThemeToggle }: WorkspaceProps) {
 
     const pendingUser: ChatMessage = { role: 'user', content: trimmed };
     const nextMessages = [...messages, pendingUser];
-    setMessages(nextMessages);
+
     setSending(true);
     setChatError(null);
 
@@ -168,8 +153,10 @@ function Workspace({ theme, onThemeToggle }: WorkspaceProps) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           messages: nextMessages,
+          projectType: template?.projectType,
           modifications: {
-            files: savedChangesRef.current,
+            files: Object.fromEntries(Object.entries(savedChangesRef.current)
+              .filter(([path]) => shareable(path) && path !== 'package-lock.json')),
             deleted: Array.from(deletedFilesRef.current),
           },
         }),
@@ -186,18 +173,19 @@ function Workspace({ theme, onThemeToggle }: WorkspaceProps) {
         content: String(data?.response || data?.text || ''),
       };
 
-      setMessages((prev) => [...prev, modelMessage]);
-
       const newFiles = parseBoltArtifact(modelMessage.content || '');
+      setMessages([...nextMessages, modelMessage]);
       if (Object.keys(newFiles).length > 0) {
         setProjectFiles((prev) => ({ ...prev, ...newFiles }));
       }
-      savedChangesRef.current = {};
-      deletedFilesRef.current.clear();
+      for (const path of Object.keys(newFiles)) {
+        delete savedChangesRef.current[path];
+        deletedFilesRef.current.delete(path);
+      }
 
       return true;
-    } catch (error: any) {
-      setChatError(error?.message || 'Failed to send message');
+    } catch (error) {
+      setChatError(error instanceof Error ? error.message : 'Failed to send message');
       return false;
     } finally {
       setSending(false);
@@ -233,8 +221,9 @@ function Workspace({ theme, onThemeToggle }: WorkspaceProps) {
 
   return (
     <div className="h-screen bg-[#0d1117] flex flex-col">
+      {publishOpen && <GitHubDialog files={projectFiles} close={() => setPublishOpen(false)} />}
       {/* Top Bar */}
-      <div className="bg-[#161b22] border-b border-[#30363d] px-4 py-3 flex items-center justify-between">
+      <div className="bg-[#161b22] border-b border-[#30363d] px-4 py-3 flex flex-wrap gap-2 items-center justify-between">
         <div className="flex items-center gap-4">
           <button
             onClick={handleBack}
@@ -296,12 +285,16 @@ function Workspace({ theme, onThemeToggle }: WorkspaceProps) {
 
         {/* Right side actions */}
         <div className="flex items-center gap-2">
-          <button className="px-3 py-1.5 rounded text-gray-400 hover:text-white hover:bg-[#21262d] transition-colors flex items-center gap-2">
+          <button onClick={() => setPublishOpen(true)} disabled={sending || hasUnsavedChanges}
+            title={hasUnsavedChanges ? 'Save before publishing' : 'Publish to GitHub'}
+            className="px-3 py-1.5 rounded bg-blue-600 text-white disabled:opacity-50 hover:bg-blue-700 transition-colors flex items-center gap-2">
             <Github className="w-4 h-4" />
-            GitHub
+            Publish to GitHub
           </button>
 
           <button
+            disabled={hasUnsavedChanges || sending}
+            title={hasUnsavedChanges ? 'Save before downloading' : 'Download ZIP'}
             onClick={handleDownload}
             className="px-3 py-1.5 rounded text-gray-400 hover:text-white hover:bg-[#21262d] transition-colors flex items-center gap-2"
           >
@@ -318,16 +311,12 @@ function Workspace({ theme, onThemeToggle }: WorkspaceProps) {
             {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </button>
 
-          <button className="px-3 py-1.5 rounded bg-blue-600 hover:bg-blue-700 text-white transition-colors flex items-center gap-2">
-            <Upload className="w-4 h-4" />
-            Publish
-          </button>
         </div>
       </div>
 
       {/* Main Content */}
       <div className="flex-1 overflow-hidden">
-        {/* bootError overlay intentionally disabled; check console logs instead */}
+
         <PanelGroup direction="horizontal">
           
           {/* Left Sidebar */}
@@ -389,9 +378,10 @@ function Workspace({ theme, onThemeToggle }: WorkspaceProps) {
                 <PanelGroup direction="vertical">
                   <Panel defaultSize={viewMode === 'code' ? 75 : 100} minSize={30}>
                     {viewMode === 'preview' ? (
-                      <Preview webContainer={webContainer} isBootReady={isBootReady} bootError={bootError} />
+                      <Preview status={status} output={output} restart={restart} />
                     ) : viewMode === 'code' ? (
                       <CodeEditor
+                        readOnly={sending || selectedFile === 'package-lock.json'}
                         file={selectedFile}
                         files={projectFiles}
                         theme={theme}
@@ -400,9 +390,16 @@ function Workspace({ theme, onThemeToggle }: WorkspaceProps) {
                         onFileSelect={handleSelectFile}
                       />
                     ) : viewMode === 'database' ? (
-                      <div className="h-full flex items-center justify-center text-gray-400">Database view coming soon</div>
+                      <DatabaseView container={container} />
                     ) : (
-                      <div className="h-full flex items-center justify-center text-gray-400">Settings view coming soon</div>
+                      <section className="h-full overflow-auto p-6 text-gray-300 space-y-5">
+                        <h2 className="text-lg font-semibold">Workspace settings</h2>
+                        <p>Project type · {template?.projectType || 'Custom'}</p>
+                        <button className="block text-blue-400" onClick={onThemeToggle}>Switch to {theme === 'dark' ? 'light' : 'dark'} mode</button>
+                        <p>Preview · {status.error || status.phase}</p>
+                        <button className="block text-blue-400" disabled={!run} onClick={restart}>Reinstall dependencies and restart</button>
+                        <button className="block text-blue-400" onClick={() => { handleSelectFile('package.json'); setViewMode('code'); }}>Edit package.json</button>
+                      </section>
                     )}
                   </Panel>
 
@@ -428,7 +425,7 @@ function Workspace({ theme, onThemeToggle }: WorkspaceProps) {
                           terminalPanelRef.current?.resize(lastTerminalSize || 25);
                         }}
                       >
-                        <Terminal output={terminalOutput} />
+                        <Terminal output={output} />
                       </Panel>
                     </>
                   )}
