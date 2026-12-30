@@ -192,3 +192,26 @@ test('planning keeps revisions and questions without sending or applying impleme
   assert.equal(chatMessages(history, 'plan', ['starter']).at(-1).content, 'Created filters\nApp.tsx');
   assert.ok(chatMessages(history, 'build').at(-1).content.includes(artifact));
 });
+
+import {conversation,compactReply} from '../frontend/src/lib/context.ts';
+test('follow-ups use fresh source and local dependencies, keeping plan requests small',()=>{
+ const artifact='<boltArtifact><boltAction type="file" filePath="src/Hero.tsx">stale source</boltAction></boltArtifact><summary>Added a profile</summary>';
+ const files={'src/Hero.tsx':"import data from './people'; // current source",'src/people.ts':'local dependency','.env':'sensitive','.data/store.json':'private records','package-lock.json':'lockfile'};
+ const messages=[{role:'user',content:'Portfolio'},{role:'model',mode:'build',content:artifact},{role:'user',content:'Explain Hero'}];
+ const context=mode=>JSON.stringify(conversation(messages,mode,files,['starter'],false));
+ assert.doesNotMatch(compactReply(artifact),/stale/);
+ assert.doesNotMatch(context('plan'),/source|dependency|starter|Hero.tsx/);
+ for(const mode of ['ask','build']){
+ assert.match(context(mode),/current source/);
+ assert.match(context(mode),/local dependency/);
+ assert.doesNotMatch(context(mode),/stale source|starter|sensitive|lockfile|private records/);
+ }
+ assert.throws(()=>parseBoltArtifact('<boltArtifact><boltAction type="file" filePath="a">unfinished</boltArtifact>'));
+});
+
+import {diagnostic} from '../frontend/src/lib/diagnostics.ts';
+test('repair diagnostics remove query parameters, credentials and host names',()=>{
+ const output=diagnostic('GET https://internal.test/api/data?key=danger\nAuthorization: Bearer danger\n"password":"danger"\nError missing import');
+ assert.doesNotMatch(output,/danger|internal.test/);
+ assert.match(output,/missing import/);
+});

@@ -55,7 +55,7 @@ export function googleAuth(
     res.cookie(stateCookie, browser, { ...cookie, maxAge: lifetime });
     res.json({
       url: client.generateAuthUrl({
-        scope: ['openid', 'email'],
+        scope: ['openid', 'email', 'profile'],
         prompt: 'select_account',
         state,
         code_challenge: codeChallenge!,
@@ -119,6 +119,14 @@ export function googleAuth(
           }
         }
       }
+      const avatar =
+        profile.picture && /^https:\/\/[a-z0-9.-]+\.googleusercontent\.com\//i.test(profile.picture)
+          ? profile.picture
+          : '';
+      if (db.prepare('SELECT 1 FROM users WHERE id=? AND email=?').get(id, email))
+        db.prepare(
+          'INSERT INTO profiles(owner,verified,avatar) VALUES(?,1,?) ON CONFLICT(owner) DO UPDATE SET verified=1,avatar=excluded.avatar',
+        ).run(id, avatar);
       startSession(res, id);
       return finish(attempt.owner ? 'linked' : 'success');
     } catch {

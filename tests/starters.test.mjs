@@ -355,3 +355,129 @@ test('Google sign-in verifies the browser, creates a session and requires explic
     },
   );
 });
+
+const jsonPost = (body) => ({
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+});
+test('checkpoints, bookmarks, copies and favorites are private and independent', async () => {
+  await serve(resolve('backend'), ['dist/index.js'], async (get) => {
+    const user = await account(get),
+      other = await account(get, 'other@example.test');
+    const path = '/projects/' + crypto.randomUUID();
+    const save = (revision, source) =>
+      user(path, {
+        ...jsonPost({
+          revision,
+          snapshot: {
+            prompt: 'hello',
+            title: 'Test',
+            template: { projectType: 'react' },
+            files: { 'src/App.tsx': source },
+            history: [{ role: 'user', content: 'hello' }],
+            projectType: 'react',
+          },
+        }),
+        method: 'PUT',
+      });
+    for (const [rev, code] of ['first', 'second', 'second'].entries())
+      assert.equal((await save(rev, code)).status, 200);
+    const versions = path + '/versions';
+    assert.equal((await other(versions + '/1')).status, 404);
+    assert.equal((await other(path + '/manage', jsonPost({ action: 'delete' }))).status, 404);
+    await user(versions + '/1/bookmark', jsonPost({}));
+    assert.deepEqual(
+      (await (await user(versions)).json()).map((v) => [v.revision, v.bookmarked]),
+      [
+        [2, 0],
+        [1, 1],
+      ],
+    );
+    assert.equal((await (await user(versions + '/1')).json()).files['src/App.tsx'], 'first');
+    const manage = (action) => user(path + '/manage', jsonPost({ action, title: 'New name' }));
+    await manage('rename');
+    await manage('favorite');
+    const item = (await (await user('/projects')).json())[0];
+    assert.equal(item.favorite, 1);
+    assert.equal(item.title, 'New name');
+    const copy = await (await manage('duplicate')).json();
+    await manage('delete');
+    assert.equal((await user(versions)).status, 404);
+    assert.equal((await (await user('/projects/' + copy.id)).json()).snapshot.title, 'Copy of New name');
+  });
+});
+test('email verification and recovery links are single-use and reset invalidates old sessions', async (t) => {
+  const { readdir, readFile } = await import('node:fs/promises');
+  const dir = await mkdtemp(join(tmpdir(), 'liftoff-mail-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  async function token(purpose) {
+    for (let n = 0; n < 50; n++) {
+      for (const name of await readdir(dir)) {
+        const value = (await readFile(join(dir, name), 'utf8'))
+          .split('#' + purpose + '=')[1]
+          ?.trim()
+          .split('\n')[0];
+        if (value) return value;
+      }
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    assert.fail('Missing email');
+  }
+  await serve(
+    resolve('backend'),
+    ['dist/index.js'],
+    async (get) => {
+      const user = await account(get);
+      assert.equal(
+        (await (await user('/profile', jsonPost({ displayName: 'Designer' }))).json()).displayName,
+        'Designer',
+      );
+      assert.equal((await user('/send-verification', jsonPost({}))).status, 200);
+      const verify = jsonPost({ token: await token('verify') });
+      assert.equal((await get('/verify', verify)).status, 200);
+      assert.equal((await get('/verify', verify)).status, 400);
+      assert.equal((await (await user('/session')).json()).user.verified, true);
+      const email = 'dev@example.test';
+      await get('/forgot', jsonPost({ email }));
+      const password = 'new password fixture';
+      const reset = jsonPost({ token: await token('reset'), password });
+      assert.equal((await get('/reset', reset)).status, 200);
+      assert.equal((await get('/reset', reset)).status, 400);
+      assert.equal((await user('/usage')).status, 401);
+      assert.equal((await get('/login', jsonPost({ email, password }))).status, 200);
+    },
+    ':memory:',
+    { MAIL_OUTBOX: dir, SMTP_URL: '' },
+  );
+});
+test('attachments, prompt enhancement and metering respect account limits', async () => {
+  await serve(
+    resolve('backend'),
+    ['--import', '../tests/gemini-fixture.mjs', 'dist/index.js'],
+    async (get) => {
+      const user = await account(get);
+      const plan = (image) =>
+        user('/chat', jsonPost({ mode: 'plan', image, messages: [{ role: 'user', content: 'Image plan' }] }));
+      assert.equal((await plan('data:image/png;base64,bm90LXBuZw==')).status, 400);
+      assert.equal(
+        (
+          await plan(
+            'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=',
+          )
+        ).status,
+        200,
+      );
+      const enhance = jsonPost({ prompt: 'Make a portfolio' });
+      assert.equal((await (await user('/enhance', enhance)).json()).prompt, 'Enhanced request');
+      assert.equal((await user('/enhance', enhance)).status, 429);
+      const stats = await (await user('/usage')).json();
+      assert.equal(stats.requests, 2);
+      assert.equal(stats.total, 32);
+      const other = await account(get, 'other@example.test');
+      assert.equal((await other('/enhance', enhance)).status, 200);
+    },
+    ':memory:',
+    { DAILY_AI_REQUESTS: '2' },
+  );
+});

@@ -2,8 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowUp, Github, Globe, LayoutDashboard, Layers, Moon, Server, Sun, Wand2 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { messageFor } from '../lib/errors';
-import { GoogleSignIn } from '../components/GoogleSignIn';
-import { RecentProjects } from '../components/Account';
+import { Dashboard, type Page } from '../components/Dashboard';
+import { PromptTools } from '../components/PromptTools';
+import { Profile } from '../components/Profile';
+import { Plus, PanelLeft, Star, Settings2 } from 'lucide-react';
+
 import type { User } from '../lib/account';
 import { loadTemplate } from '../lib/template';
 
@@ -51,8 +54,10 @@ export default function LandingPage({
   user,
   login,
   logout,
+  update,
   googleEnabled,
 }: {
+  update: (u: User) => void;
   user: User | null;
   login: () => void;
   logout: () => void;
@@ -60,6 +65,12 @@ export default function LandingPage({
   theme: string;
   onThemeToggle: () => void;
 }) {
+  const [page, show] = useState<Page>('New project');
+  const [sidebar, toggle] = useState(() => innerWidth > 1000);
+  const [settings, open] = useState(false);
+  const [image, setImage] = useState('');
+  const [tool, busy] = useState(false);
+  const home = !user || page === 'New project';
   const [prompt, setPrompt] = useState('');
   const [projectType, setProjectType] = useState('auto');
   const [plan, setPlan] = useState(false);
@@ -77,7 +88,7 @@ export default function LandingPage({
   }, [prompt, focused, loading]);
 
   async function submit() {
-    if (loading || !prompt.trim()) return;
+    if (tool || loading || !prompt.trim()) return;
     if (!user) return login();
     setLoading(true);
     setError('');
@@ -90,7 +101,7 @@ export default function LandingPage({
           owner: user.id,
           entry: {
             revision: 0,
-            snapshot: { prompt: prompt.trim(), projectType, files: {}, history: [], ...starter },
+            snapshot: { image, prompt: prompt.trim(), projectType, files: {}, history: [], ...starter },
             initialMode: plan ? 'plan' : 'build',
           },
         },
@@ -103,7 +114,42 @@ export default function LandingPage({
   }
 
   return (
-    <div className="launch">
+    <div className={'launch ' + (user && sidebar ? 'with-nav' : '')}>
+      {user && settings && (
+        <Profile user={user} update={update} close={() => open(false)} google={googleEnabled} />
+      )}
+      {user && sidebar && (
+        <aside className="project-nav">
+          <button className="btn" onClick={() => toggle(false)}>
+            <PanelLeft /> Close sidebar
+          </button>
+          {(
+            [
+              ['New project', Plus],
+              ['All projects', LayoutDashboard],
+              ['Favorites', Star],
+            ] as const
+          ).map(([label, Icon]) => (
+            <button
+              className="btn"
+              key={label}
+              aria-pressed={page === label}
+              onClick={() => {
+                show(label);
+                if (innerWidth <= 1000) toggle(false);
+                if (label === 'New project') requestAnimationFrame(() => input.current?.focus());
+              }}
+            >
+              <Icon />
+              {label}
+            </button>
+          ))}
+          <button className="btn" onClick={() => open(true)}>
+            <Settings2 />
+            Account & usage
+          </button>
+        </aside>
+      )}
       <div className="sky" aria-hidden="true">
         <svg viewBox="0 0 1440 450" preserveAspectRatio="none">
           {Array.from({ length: 56 }, (_, i) => (
@@ -116,6 +162,11 @@ export default function LandingPage({
       </div>
       <header className="bar">
         <strong className="brand">
+          {user && !sidebar && (
+            <button className="btn" title="Open sidebar" onClick={() => toggle(true)}>
+              <PanelLeft />
+            </button>
+          )}
           <img src="/liftoff.svg" alt="" />
           Liftoff
         </strong>
@@ -138,11 +189,33 @@ export default function LandingPage({
           </button>
           {user ? (
             <>
-              <span className="identity truncate" title={user.email}>
-                {user.email}
-              </span>
-              {googleEnabled && !user.googleLinked && <GoogleSignIn link expected={user.id} />}
-              <button className="btn outline" onClick={logout}>
+              <button className="btn" title="Account & usage" onClick={() => open(true)}>
+                {user.avatar ? (
+                  <img
+                    className="avatar"
+                    crossOrigin="anonymous"
+                    referrerPolicy="no-referrer"
+                    src={user.avatar}
+                    alt=""
+                    onError={(e) => {
+                      e.currentTarget.hidden = true;
+                    }}
+                  />
+                ) : (
+                  <Settings2 />
+                )}
+                <span className="identity truncate">{user.displayName || user.email}</span>
+              </button>
+              <button
+                className="btn outline"
+                onClick={() => {
+                  show('New project');
+                  open(false);
+                  setImage('');
+                  setPrompt('');
+                  logout();
+                }}
+              >
                 Sign out
               </button>
             </>
@@ -153,86 +226,100 @@ export default function LandingPage({
           )}
         </div>
       </header>
-      <main>
-        <h1>
-          What will you <em>build?</em>
-        </h1>
-        <p>Describe your idea. Watch it become a working app.</p>
-        <div className="composer">
-          <textarea
-            ref={input}
-            aria-label="Project description"
-            aria-describedby={error ? 'prompt-error' : undefined}
-            value={prompt}
-            disabled={loading}
-            onChange={(e) => {
-              setPrompt(e.target.value);
-              setError('');
-            }}
-            onFocus={() => setFocused(true)}
-            onBlur={() => setFocused(false)}
-            placeholder={examples[example]}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                void submit();
-              }
-            }}
-          />
-          <div className="row">
-            <div className="choice">
-              <Wand2 />
-              <select
-                aria-label="Project type"
-                value={projectType}
-                disabled={loading}
-                onChange={(e) => setProjectType(e.target.value)}
-              >
-                <option value="auto">Auto detect</option>
-                <option value="react">React frontend</option>
-                <option value="node">Node API</option>
-                <option value="fullstack">Full stack</option>
-              </select>
+      <main className={home ? '' : 'browse'}>
+        {home && (
+          <>
+            <h1>
+              What will you <em>build?</em>
+            </h1>
+            <p>Describe your idea. Watch it become a working app.</p>
+            <div className="composer">
+              <textarea
+                ref={input}
+                aria-label="Project description"
+                aria-describedby={error ? 'prompt-error' : undefined}
+                value={prompt}
+                disabled={tool || loading}
+                onChange={(e) => {
+                  setPrompt(e.target.value);
+                  setError('');
+                }}
+                onFocus={() => setFocused(true)}
+                onBlur={() => setFocused(false)}
+                placeholder={examples[example]}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    void submit();
+                  }
+                }}
+              />
+              <PromptTools
+                value={prompt}
+                setValue={setPrompt}
+                image={image}
+                setImage={setImage}
+                owner={user?.id}
+                login={login}
+                disabled={tool || loading}
+                busy={busy}
+              />
+              <div className="row">
+                <div className="choice">
+                  <Wand2 />
+                  <select
+                    aria-label="Project type"
+                    value={projectType}
+                    disabled={tool || loading}
+                    onChange={(e) => setProjectType(e.target.value)}
+                  >
+                    <option value="auto">Auto detect</option>
+                    <option value="react">React frontend</option>
+                    <option value="node">Node API</option>
+                    <option value="fullstack">Full stack</option>
+                  </select>
+                </div>
+                <button
+                  className="btn push"
+                  aria-pressed={plan}
+                  disabled={tool || loading}
+                  onClick={() => setPlan(!plan)}
+                  title="Plan first, without writing code"
+                >
+                  Plan
+                </button>
+                <button className="btn primary" disabled={tool || loading || !prompt.trim()} onClick={submit}>
+                  {loading ? 'Preparing…' : plan ? 'Plan project' : 'Build'}
+                  <ArrowUp />
+                </button>
+              </div>
             </div>
-            <button
-              className="btn push"
-              aria-pressed={plan}
-              disabled={loading}
-              onClick={() => setPlan(!plan)}
-              title="Plan first, without writing code"
-            >
-              Plan
-            </button>
-            <button className="btn primary" disabled={loading || !prompt.trim()} onClick={submit}>
-              {loading ? 'Preparing…' : plan ? 'Plan project' : 'Build'}
-              <ArrowUp />
-            </button>
-          </div>
-        </div>
-        {error && (
-          <p id="prompt-error" className="inline-error" role="alert">
-            {error}
-          </p>
+            {error && (
+              <p id="prompt-error" className="inline-error" role="alert">
+                {error}
+              </p>
+            )}
+            <div className="ideas">
+              {starters.map(({ name, icon: Icon, type, prompt }) => (
+                <button
+                  className="btn"
+                  key={name}
+                  disabled={tool || loading}
+                  onClick={() => {
+                    setError('');
+                    setPrompt(prompt);
+                    setProjectType(type);
+                    input.current?.focus();
+                  }}
+                >
+                  <Icon />
+                  {name}
+                </button>
+              ))}
+            </div>
+          </>
         )}
-        <div className="ideas">
-          {starters.map(({ name, icon: Icon, type, prompt }) => (
-            <button
-              className="btn"
-              key={name}
-              disabled={loading}
-              onClick={() => {
-                setError('');
-                setPrompt(prompt);
-                setProjectType(type);
-                input.current?.focus();
-              }}
-            >
-              <Icon />
-              {name}
-            </button>
-          ))}
-        </div>
-        {user && <RecentProjects key={user.id} user={user} />}
+        {user && <Dashboard key={user.id + page} owner={user.id} page={page} show={show} />}
       </main>
     </div>
   );

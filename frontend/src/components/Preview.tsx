@@ -16,6 +16,9 @@ import ApiExplorer from './ApiExplorer';
 import type { Status } from '../lib/runtime';
 
 interface Props {
+  onIssue: (error: string) => void;
+  onThumbnail: (image: string) => void;
+  saved: boolean;
   status: Status;
   output: string[];
   restart: () => void;
@@ -26,7 +29,19 @@ interface Props {
   container?: WebContainer;
 }
 
-export default function Preview({ status, output, restart, run, start, generating, api, container }: Props) {
+export default function Preview({
+  onIssue,
+  onThumbnail,
+  saved,
+  status,
+  output,
+  restart,
+  run,
+  start,
+  generating,
+  api,
+  container,
+}: Props) {
   const [raw, setRaw] = useState(false);
   const explorer = api && !raw;
   const [revision, setRevision] = useState(0);
@@ -70,6 +85,8 @@ export default function Preview({ status, output, restart, run, start, generatin
   useEffect(() => {
     function receive(e: MessageEvent) {
       if (!origin || e.origin !== origin || e.source !== frame.current?.contentWindow) return;
+      if (e.data?.type === 'liftoff-error' && typeof e.data.message === 'string') onIssue(e.data.message);
+      if (e.data?.type === 'liftoff-thumbnail' && typeof e.data.image === 'string') onThumbnail(e.data.image);
       if (e.data?.type === 'liftoff-ready') {
         const locked = e.data.fixed === 'dark' || e.data.fixed === 'light' ? e.data.fixed : '';
         setFixed(locked);
@@ -97,7 +114,16 @@ export default function Preview({ status, output, restart, run, start, generatin
       document.removeEventListener('fullscreenchange', onFull);
       window.removeEventListener('keydown', escape);
     };
-  }, [origin]);
+  }, [origin, onThumbnail, onIssue]);
+  const [loaded, setLoaded] = useState(0);
+  useEffect(() => {
+    if (!saved || !loaded || !origin || api) return;
+    const timer = setTimeout(() => {
+      if (frame.current?.offsetWidth)
+        frame.current.contentWindow?.postMessage({ type: 'liftoff-capture' }, origin);
+    }, 1800);
+    return () => clearTimeout(timer);
+  }, [loaded, saved, origin, api]);
 
   async function fullscreen() {
     if (document.fullscreenElement) return document.exitFullscreen();
@@ -205,11 +231,17 @@ export default function Preview({ status, output, restart, run, start, generatin
         </button>
       </div>
       {src && explorer && container && status.port ? (
-        <ApiExplorer key={revision} container={container} port={status.port} />
+        <ApiExplorer onIssue={onIssue} key={revision} container={container} port={status.port} />
       ) : src ? (
         <div className="stage" ref={stage}>
           <div className="device" style={{ width: width || '100%' }}>
-            <iframe ref={frame} key={revision} src={src} title="Preview" />
+            <iframe
+              onLoad={() => setLoaded((n) => n + 1)}
+              ref={frame}
+              key={revision}
+              src={src}
+              title="Preview"
+            />
             {width > 0 && (
               <button
                 className="grip"

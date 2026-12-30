@@ -1,3 +1,6 @@
+import { setupUsage, usage } from './generation.js';
+import { profiles } from './profile.js';
+import { projects } from './projects.js';
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -8,7 +11,7 @@ import { googleAuth, googleEnabled } from './google.js';
 
 const filename = process.env.LIFTOFF_DB || fileURLToPath(new URL('../.data/liftoff.sqlite', import.meta.url));
 if (filename !== ':memory:') mkdirSync(dirname(filename), { recursive: true, mode: 0o700 });
-const db = new DatabaseSync(filename);
+export const db = new DatabaseSync(filename);
 db.exec(`
   PRAGMA busy_timeout = 5000;
   CREATE TABLE IF NOT EXISTS users (
@@ -27,6 +30,8 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS recent ON projects(owner, opened DESC);
 `);
 
+setupUsage(db);
+const profile = profiles(db, filename);
 const week = 7 * 86400000;
 const digest = (token: string) => createHash('sha256').update(token).digest('hex');
 const cookieName = 'liftoff_session';
@@ -54,12 +59,10 @@ accounts.use((req, res, next) => {
     .find((item) => item.startsWith(cookieName + '='))
     ?.split('=')[1];
   res.locals.digest = digest(token || '');
-  res.locals.user = db
-    .prepare(
-      'SELECT id,email, EXISTS(SELECT 1 FROM google_accounts WHERE owner=users.id) AS googleLinked FROM users JOIN sessions ON owner=id WHERE digest=? AND expires>?',
-    )
+  const session = db
+    .prepare('SELECT owner FROM sessions WHERE digest=? AND expires>?')
     .get(res.locals.digest, Date.now());
-  if (res.locals.user) res.locals.user.googleLinked = Boolean(res.locals.user.googleLinked);
+  if (session) res.locals.user = profile.get(String(session.owner));
   next();
 });
 accounts.get('/session', (_req, res) => res.json({ user: res.locals.user ?? null, googleEnabled }));
@@ -94,12 +97,17 @@ accounts.post(['/register', '/login'], async (req, res) => {
   if (register) {
     if (!db.prepare('INSERT OR IGNORE INTO users VALUES(?,?,?,?)').run(id, email, salt, key).changes)
       return res.status(409).json({ error: 'This email is already registered. Sign in instead.' });
-  } else if (!existing || !existing.salt || !timingSafeEqual(existing.password as Uint8Array, key)) {
+  } else if (
+    !existing ||
+    !existing.salt ||
+    !db.prepare('SELECT 1 FROM users WHERE id=? AND salt=?').get(id, salt) ||
+    !timingSafeEqual(existing.password as Uint8Array, key)
+  ) {
     return res.status(401).json({ error: 'Incorrect email or password.' });
   }
   startSession(res, id);
   res.json({
-    user: { id, email, googleLinked: !!db.prepare('SELECT 1 FROM google_accounts WHERE owner=?').get(id) },
+    user: profile.get(id),
   });
 });
 
@@ -112,6 +120,78 @@ function startSession(res: express.Response, id: string) {
 
 accounts.use('/auth/google', googleAuth(db, cookie, startSession));
 
+const invalidLink = { error: 'This link is invalid or expired. Request another link.' };
+accounts.post(['/forgot', '/verify', '/reset', '/send-verification', '/password'], (req, res, next) => {
+  const key = req.path + req.ip;
+  const count = attempts.get(key) || 0;
+  if (count >= 8 || hashing >= 3)
+    return res.status(429).json({ error: 'Too many attempts. Try again later.' });
+  attempts.set(key, count + 1);
+  next();
+});
+accounts.post('/forgot', (req, res) => {
+  if (!profile.enabled) return res.status(503).json({ error: 'Email delivery is not configured.' });
+  const email = String(req.body?.email ?? '')
+    .trim()
+    .toLowerCase();
+  const row = db.prepare("SELECT id FROM users WHERE email=? AND salt<>''").get(email);
+  if (row)
+    void profile
+      .send(String(row.id), email, 'reset')
+      .catch(() => console.error('Password email delivery failed'));
+  res.json({ local: profile.local });
+});
+accounts.post('/verify', (req, res) => {
+  const id = profile.link(req.body?.token, 'verify', true);
+  if (!id) return res.status(400).json(invalidLink);
+  db.prepare(
+    'INSERT INTO profiles(owner,verified) VALUES(?,1) ON CONFLICT(owner) DO UPDATE SET verified=1',
+  ).run(id);
+  res.json({ ok: true });
+});
+async function password(req: express.Request, res: express.Response) {
+  const reset = req.path === '/reset';
+  const { token, password, current } = req.body || {};
+  const id = reset ? profile.link(token, 'reset') : res.locals.user.id;
+  if (!id) return res.status(400).json(invalidLink);
+  if (typeof password !== 'string' || password.length < 12 || password.length > 256)
+    return res.status(400).json({ error: 'Use 12–256 characters.' });
+  const row = db.prepare('SELECT salt,password FROM users WHERE id=?').get(id)!;
+  hashing++;
+  try {
+    if (
+      !reset &&
+      (!row.salt ||
+        typeof current !== 'string' ||
+        current.length > 256 ||
+        !timingSafeEqual(row.password as Uint8Array, await derive(current, String(row.salt))))
+    )
+      return res.status(400).json({ error: 'Incorrect current password.' });
+    const salt = randomBytes(16).toString('hex');
+    const key = await derive(password, salt);
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      if (
+        (reset && !profile.link(token, 'reset', true)) ||
+        !db.prepare('UPDATE users SET salt=?,password=? WHERE id=? AND salt=?').run(salt, key, id, row.salt!)
+          .changes
+      ) {
+        db.exec('ROLLBACK');
+        return res.status(400).json(invalidLink);
+      }
+      db.prepare("DELETE FROM mail_links WHERE owner=? AND purpose='reset'").run(id);
+      db.prepare('DELETE FROM sessions WHERE owner=? AND digest<>?').run(id, reset ? '' : res.locals.digest);
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+    res.json({ ok: true });
+  } finally {
+    hashing--;
+  }
+}
+accounts.post('/reset', password);
 // All subsequent routes, including template selection and Gemini, require a session.
 accounts.use((req, res, next) => {
   if (!res.locals.user) return res.status(401).json({ error: 'Sign in to continue.' });
@@ -119,64 +199,27 @@ accounts.use((req, res, next) => {
     return res.status(403).json({ error: 'Account changed. Sign back into the original account.' });
   next();
 });
-accounts.get('/projects', (_req, res) => {
-  res.json(
-    db
-      .prepare('SELECT id,title,kind,opened FROM projects WHERE owner=? ORDER BY opened DESC')
-      .all(res.locals.user.id),
-  );
+accounts.get('/usage', (_req, res) => res.json(usage(db, res.locals.user.id)));
+accounts.use('/projects', projects(db));
+
+accounts.post('/password', password);
+accounts.post('/profile', (req, res) => {
+  const name = req.body?.displayName;
+  if (typeof name !== 'string' || name.trim().length > 60)
+    return res.status(400).json({ error: 'Choose a name up to 60 characters.' });
+  const id = res.locals.user.id;
+  db.prepare(
+    'INSERT INTO profiles(owner,displayName) VALUES(?,?) ON CONFLICT(owner) DO UPDATE SET displayName=excluded.displayName',
+  ).run(id, name.trim());
+  res.json(profile.get(id));
 });
-accounts.get('/projects/:id', (req, res) => {
-  const row = db
-    .prepare('UPDATE projects SET opened=? WHERE id=? AND owner=? RETURNING revision,snapshot')
-    .get(Date.now(), req.params.id, res.locals.user.id);
-  if (!row) return res.status(404).json({ error: 'This project is unavailable for this account.' });
-  res.json({ revision: row.revision, snapshot: JSON.parse(String(row.snapshot)) });
-});
-accounts.put('/projects/:id', (req, res) => {
-  const { revision, snapshot } = req.body || {};
-  const { title, projectType, files, history } = snapshot || {};
-  if (
-    !/^[0-9a-f-]{36}$/.test(req.params.id) ||
-    !Number.isSafeInteger(revision) ||
-    revision < 0 ||
-    typeof title !== 'string' ||
-    !title.trim() ||
-    typeof snapshot.prompt !== 'string' ||
-    !['auto', 'node', 'react', 'fullstack'].includes(projectType) ||
-    !files ||
-    typeof files !== 'object' ||
-    Array.isArray(files) ||
-    Object.values(files).some((value) => typeof value !== 'string') ||
-    !Array.isArray(history) ||
-    !history.length ||
-    history.some((m) => !['user', 'model'].includes(m?.role) || typeof m.content !== 'string')
-  )
-    return res.status(400).json({ error: 'Invalid project data.' });
-  const values = [
-    title.slice(0, 120),
-    snapshot.template ? projectType : 'auto',
-    Date.now(),
-    revision + 1,
-    JSON.stringify(snapshot),
-    req.params.id,
-    res.locals.user.id,
-  ];
-  const result =
-    revision === 0
-      ? db
-          .prepare(
-            'INSERT OR IGNORE INTO projects(title,kind,opened,revision,snapshot,id,owner) VALUES(?,?,?,?,?,?,?)',
-          )
-          .run(...values)
-      : db
-          .prepare(
-            'UPDATE projects SET title=?,kind=?,opened=?,revision=?,snapshot=? WHERE id=? AND owner=? AND revision=?',
-          )
-          .run(...values, revision);
-  if (!result.changes)
-    return res
-      .status(409)
-      .json({ error: 'Another tab changed this project. Download your edits before reloading.' });
-  res.json({ revision: revision + 1 });
+accounts.post('/send-verification', async (_req, res) => {
+  if (!profile.enabled) return res.status(503).json({ error: 'Email delivery is not configured.' });
+  const { id, email, verified } = res.locals.user;
+  try {
+    if (!verified) await profile.send(id, email, 'verify');
+    res.json({ local: profile.local });
+  } catch {
+    res.status(502).json({ error: 'Email delivery failed. Please try again.' });
+  }
 });

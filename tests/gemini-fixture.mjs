@@ -4,6 +4,13 @@ import assert from 'node:assert/strict';
 globalThis.fetch = async (url, init) => {
   const { generationConfig: config, contents, systemInstruction } = JSON.parse(init.body);
   const last = contents.at(-1).parts[0].text;
+  if (JSON.stringify(systemInstruction).includes('Rewrite the project request')) {
+    return Response.json({
+      usageMetadata: { promptTokenCount: 12, totalTokenCount: 32 },
+      candidates: [{ content: { role: 'model', parts: [{ text: 'Enhanced request' }] } }],
+    });
+  }
+  if (last === 'Image plan') assert.equal(contents.at(-1).parts[1].inlineData.mimeType, 'image/png');
   const artifact =
     '<boltArtifact><boltAction type="file" filePath="App.tsx">source</boltAction></boltArtifact>';
   let text = artifact;

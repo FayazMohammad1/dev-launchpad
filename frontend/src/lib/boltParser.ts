@@ -1,13 +1,29 @@
 export function validPath(path: string) {
-  return !path.includes('\\') && !/\p{Cc}/u.test(path) && path.split('/').every(part =>
-    part.trim() && !['.', '..', '.git', 'node_modules', '__proto__', 'constructor', 'prototype'].includes(part)
+  return (
+    !path.includes('\\') &&
+    !/\p{Cc}/u.test(path) &&
+    path
+      .split('/')
+      .every(
+        (part) =>
+          part.trim() &&
+          !['.', '..', '.git', 'node_modules', '__proto__', 'constructor', 'prototype'].includes(part),
+      )
   );
 }
 
 export function shareable(path: string) {
-  return validPath(path) && !path.split('/').some(part =>
-    /^(?:\.data|\.github|\.npmrc|\.netrc|\.ssh|\.aws|dist|build|coverage|id_rsa|id_ed25519|credentials\.json|.*\.(?:pem|key|p12|pfx|log))$/i.test(part) ||
-    (/^\.env(?:\.|$)/i.test(part) && part !== '.env.example')
+  return (
+    validPath(path) &&
+    !path
+      .split('/')
+      .some(
+        (part) =>
+          /^(?:\.data|\.github|\.npmrc|\.netrc|\.ssh|\.aws|dist|build|coverage|id_rsa|id_ed25519|credentials\.json|.*\.(?:pem|key|p12|pfx|log))$/i.test(
+            part,
+          ) ||
+          (/^\.env(?:\.|$)/i.test(part) && part !== '.env.example'),
+      )
   );
 }
 
@@ -17,7 +33,10 @@ export function parseBoltArtifact(text: string): Record<string, string> {
   if (!text) return files;
 
   const actions = text.matchAll(/<boltAction\s+([^>]+)>([\s\S]*?)<\/boltAction>/g);
-  if (text.includes('<boltArtifact') && !text.includes('</boltArtifact>')) {
+  if (
+    (text.match(/<boltArtifact\b/g)?.length ?? 0) !== (text.match(/<\/boltArtifact>/g)?.length ?? 0) ||
+    (text.match(/<boltAction\b/g)?.length ?? 0) !== (text.match(/<\/boltAction>/g)?.length ?? 0)
+  ) {
     throw new Error('Incomplete project response. Try a smaller request.');
   }
   for (const [, attrs, body] of actions) {
@@ -25,6 +44,8 @@ export function parseBoltArtifact(text: string): Record<string, string> {
     const filePath = attrs.match(/\bfilePath\s*=\s*["']([^"']+)["']/)?.[1].replace(/^\.\//, '');
     if (!filePath || !validPath(filePath)) throw new Error('Invalid project file path.');
     if (filePath === 'package-lock.json') continue;
+    if (Object.prototype.hasOwnProperty.call(files, filePath))
+      throw new Error('Duplicate file in response. Please retry.');
     let content = body;
     // Trim leading/trailing newlines introduced by artifact formatting
     content = content.replace(/^\n+|\n+$/g, '');

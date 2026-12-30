@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Eye,
+  History,
   Code,
   Database,
   Settings,
@@ -30,7 +31,11 @@ import { messageFor } from '../lib/errors';
 import { useProjectSave } from '../hooks/useProjectSave';
 import type { Entry } from '../lib/account';
 import { loadTemplate } from '../lib/template';
-import { chatMessages, discussionText, hasOpenPlan, readChat, type Message, type Mode } from '../lib/chat';
+import { Changes, Versions, Modal } from '../components/Versions';
+import { api } from '../lib/account';
+import { diagnostic } from '../lib/diagnostics';
+import { compactReply, conversation as prepareConversation } from '../lib/context';
+import { discussionText, hasOpenPlan, readChat, type Message, type Mode } from '../lib/chat';
 import { CHAT_URL } from '../lib/config';
 
 type ViewMode = 'code' | 'preview' | 'database' | 'settings';
@@ -47,6 +52,15 @@ function Workspace({ theme, onThemeToggle, entry, id, owner }: WorkspaceProps) {
   const navigate = useNavigate();
   const { initialMode, snapshot } = entry;
   const { prompt, files: initialFiles, projectType, history } = snapshot;
+  const [thumbnails, setThumbnails] = useState(snapshot.thumbnails !== false);
+  const [customTitle, setCustomTitle] = useState(
+    entry.revision && snapshot.title !== prompt ? snapshot.title : '',
+  );
+  const [versions, showVersions] = useState(false);
+  const [review, setReview] = useState<{
+    files: Record<string, string>;
+    resolve: (value: boolean) => void;
+  } | null>(null);
   const [template, setTemplate] = useState(snapshot.template);
   const [viewMode, changeView] = useState<ViewMode>('preview');
   const [selectedFile, setSelectedFile] = useState<string>(
@@ -70,8 +84,6 @@ function Workspace({ theme, onThemeToggle, entry, id, owner }: WorkspaceProps) {
   const toggle = (panel: ImperativePanelHandle | null) =>
     panel?.isCollapsed() ? panel.expand() : panel?.collapse();
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
-  const savedChangesRef = useRef<Record<string, string>>({ ...snapshot.edits });
-  const deletedFilesRef = useRef<Set<string>>(new Set(snapshot.deleted));
 
   const [publishedUrl, setPublishedUrl] = useState(
     snapshot.publishedUrl?.startsWith('https://github.com/') ? snapshot.publishedUrl : '',
@@ -100,13 +112,18 @@ function Workspace({ theme, onThemeToggle, entry, id, owner }: WorkspaceProps) {
         : prev,
     );
   }, []);
-  const { container, status, output, restart } = useWebContainer(projectFiles, run, onLock);
+  const { container, status, output, restart, issue, setIssue } = useWebContainer(projectFiles, run, onLock);
 
+  const thumbnail = useCallback(
+    (image: string) => {
+      if (thumbnails && image.startsWith('data:image/jpeg;base64,') && image.length <= 180000)
+        void api('/projects/' + id + '/thumbnail', { image }, owner).catch(() => {});
+    },
+    [id, owner, thumbnails],
+  );
   const handleSaveFile = async (path: string, content: string) => {
     if (sending) throw new Error('Wait for the current generation to finish before saving.');
     setProjectFiles((prev) => ({ ...prev, [path]: content }));
-    savedChangesRef.current[path] = content;
-    deletedFilesRef.current.delete(path);
   };
 
   const handleSelectFile = (path: string) => {
@@ -131,17 +148,13 @@ function Workspace({ theme, onThemeToggle, entry, id, owner }: WorkspaceProps) {
       delete next[oldPath];
       return next;
     });
-    delete savedChangesRef.current[oldPath];
-    savedChangesRef.current[newPath] = content;
-    deletedFilesRef.current.add(oldPath);
-    deletedFilesRef.current.delete(newPath);
     setHasUnsavedChanges(false);
     if (selectedFile === oldPath) setSelectedFile(newPath);
     return true;
   };
 
   const send = useCallback(
-    async (text: string, mode: Mode): Promise<boolean> => {
+    async (text: string, mode: Mode, image?: string, repair = false): Promise<boolean> => {
       const trimmed = text.trim();
       if (!trimmed || request.current) return false;
       if (hasUnsavedChanges) {
@@ -149,7 +162,7 @@ function Workspace({ theme, onThemeToggle, entry, id, owner }: WorkspaceProps) {
         return false;
       }
 
-      const pendingUser: Message = { role: 'user', content: trimmed, mode };
+      const pendingUser: Message = { role: 'user', content: trimmed, mode, image };
       const nextMessages = [...messages, pendingUser];
 
       const controller = new AbortController();
@@ -173,7 +186,13 @@ function Workspace({ theme, onThemeToggle, entry, id, owner }: WorkspaceProps) {
               )
             : undefined;
         const selected = starter?.template ?? template;
-        const conversation = chatMessages(nextMessages, mode, selected?.prompts);
+        const conversation = prepareConversation(
+          nextMessages,
+          mode,
+          projectFiles,
+          selected?.prompts ?? [],
+          firstBuild,
+        );
         const requiresFiles = firstBuild || (building && hasOpenPlan(messages));
         if (requiresFiles) {
           conversation[conversation.length - 1].content +=
@@ -189,16 +208,15 @@ function Workspace({ theme, onThemeToggle, entry, id, owner }: WorkspaceProps) {
             mode,
             messages: conversation,
             projectType: selected?.projectType ?? projectType,
-            modifications: !building
-              ? undefined
-              : {
-                  files: Object.fromEntries(
-                    Object.entries(savedChangesRef.current).filter(
-                      ([path]) => shareable(path) && path !== 'package-lock.json',
-                    ),
-                  ),
-                  deleted: Array.from(deletedFilesRef.current),
-                },
+            repair,
+            image:
+              image ||
+              (building && hasOpenPlan(messages)
+                ? messages
+                    .slice(messages.map((m) => m.mode).lastIndexOf('build') + 1)
+                    .reverse()
+                    .find((m) => m.image)?.image
+                : undefined),
           }),
         });
 
@@ -206,15 +224,35 @@ function Workspace({ theme, onThemeToggle, entry, id, owner }: WorkspaceProps) {
         const content = discussionText(raw, mode);
         if (!content.trim()) throw new Error('No usable reply received. Please retry.');
         if (controller.signal.aborted) return false;
-        const modelMessage: Message = { role: 'model', mode, content };
+        const modelMessage: Message = {
+          role: 'model',
+          mode,
+          content: mode === 'build' ? compactReply(content) : content,
+        };
         const newFiles = mode === 'build' ? parseBoltArtifact(content) : {};
-        if (requiresFiles && !Object.keys(newFiles).length) {
+        if ((requiresFiles || repair) && !Object.keys(newFiles).length) {
           throw new Error('No project files returned. Try a more specific request.');
         }
+        if (Object.keys(newFiles).some((path) => !shareable(path)))
+          throw new Error('The response included private or unsupported files. No changes were applied.');
         const files = { ...projectFiles, ...starter?.files, ...newFiles };
+        if (newFiles['package.json'] !== undefined) {
+          const manifest = JSON.parse(newFiles['package.json']);
+          if (!manifest?.scripts?.dev && !manifest?.scripts?.start)
+            throw new Error('Missing dev script. The project was left unchanged.');
+        }
+        if (!firstBuild && Object.keys(newFiles).length) {
+          const approved = await new Promise<boolean>((resolve) => {
+            setReview({ files, resolve });
+            controller.signal.addEventListener('abort', () => resolve(false), { once: true });
+          });
+          setReview(null);
+          if (!approved || controller.signal.aborted) return false;
+        }
         if (Object.keys(newFiles).length) {
+          setIssue('');
           setRun(true);
-          setProjectFiles(files);
+          setProjectFiles((prev) => ({ ...prev, ...starter?.files, ...newFiles }));
           if (firstBuild) {
             setSelectedFile(files['src/App.tsx'] !== undefined ? 'src/App.tsx' : 'server/index.js');
             changeView('preview');
@@ -224,10 +262,6 @@ function Workspace({ theme, onThemeToggle, entry, id, owner }: WorkspaceProps) {
         const history = [...nextMessages, modelMessage];
         setMessages(history);
         if (starter) setTemplate(starter.template);
-        for (const path of Object.keys(newFiles)) {
-          delete savedChangesRef.current[path];
-          deletedFilesRef.current.delete(path);
-        }
 
         return true;
       } catch (error) {
@@ -241,17 +275,17 @@ function Workspace({ theme, onThemeToggle, entry, id, owner }: WorkspaceProps) {
         setPending(null);
       }
     },
-    [messages, hasUnsavedChanges, template, owner, projectFiles, projectType],
+    [messages, hasUnsavedChanges, template, owner, projectFiles, projectType, setIssue],
   );
 
   const started = useRef(false);
   useEffect(() => {
     if (!initialMode || started.current) return;
     started.current = true;
-    void send(prompt, initialMode);
+    void send(prompt, initialMode, snapshot.image);
     // Never repeat a paid request on reload or forward navigation.
     navigate('/builder/' + id, { replace: true, state: null });
-  }, [initialMode, id, navigate, prompt, send]);
+  }, [initialMode, id, navigate, prompt, send, snapshot.image]);
   useEffect(() => () => request.current?.abort(), []);
 
   const handleDownload = async () => {
@@ -283,6 +317,7 @@ function Workspace({ theme, onThemeToggle, entry, id, owner }: WorkspaceProps) {
   };
 
   const title =
+    customTitle ||
     messages
       .find((m) => m.role === 'model' && m.content.includes('<boltArtifact'))
       ?.content.match(/<boltArtifact[^>]*title="([^"]+)"/)?.[1] ||
@@ -291,16 +326,20 @@ function Workspace({ theme, onThemeToggle, entry, id, owner }: WorkspaceProps) {
   const project = useMemo(
     () => ({
       title,
+      thumbnails,
       prompt,
       projectType: template?.projectType ?? projectType,
-      template,
-      history: messages,
+      template: template && { ...template, prompts: [], uiPrompts: [] },
+      history: messages.map((m, i) => ({
+        ...m,
+        content: m.role === 'model' ? compactReply(m.content) : m.content,
+        image: i < messages.length - 12 ? undefined : m.image,
+      })),
       files: projectFiles,
-      edits: { ...savedChangesRef.current },
-      deleted: [...deletedFilesRef.current],
+
       publishedUrl,
     }),
-    [title, prompt, template, projectType, messages, projectFiles, publishedUrl],
+    [title, thumbnails, prompt, template, projectType, messages, projectFiles, publishedUrl],
   );
   const save = useProjectSave(id, owner, entry.revision, project);
   const unsafe = hasUnsavedChanges || sending || save.status === 'Saving…' || !!save.error;
@@ -316,6 +355,17 @@ function Workspace({ theme, onThemeToggle, entry, id, owner }: WorkspaceProps) {
   const handleBack = () => {
     if (!unsafe || window.confirm('Leave now? Unfinished changes may be lost.')) navigate('/');
   };
+  const problem = status.phase === 'Preview failed' ? status.error : issue;
+  const details = problem
+    ? diagnostic(
+        output
+          .slice(-12)
+          .filter((line) => /error|failed|missing|cannot|\bat |npm err/i.test(line))
+          .join('\n') +
+          '\n' +
+          problem,
+      )
+    : '';
   const planning = !template;
   const disabled = planning || sending || hasUnsavedChanges;
   const tabs = [
@@ -325,6 +375,40 @@ function Workspace({ theme, onThemeToggle, entry, id, owner }: WorkspaceProps) {
   ] as const;
   return (
     <div className="studio">
+      {review && (
+        <Modal title="Review AI changes" close={() => review.resolve(false)}>
+          <Changes before={projectFiles} after={review.files} />
+          <div className="row">
+            <button className="btn outline" onClick={() => review.resolve(false)}>
+              Discard
+            </button>
+            <button className="btn primary push" onClick={() => review.resolve(true)}>
+              Apply changes
+            </button>
+          </div>
+        </Modal>
+      )}
+      {versions && (
+        <Versions
+          id={id}
+          owner={owner}
+          files={projectFiles}
+          close={() => showVersions(false)}
+          restore={(prior) => {
+            setCustomTitle(title);
+            setProjectFiles(prior.files);
+            setMessages(prior.history);
+            setTemplate(prior.template);
+            setIssue('');
+            setSelectedFile('src/App.tsx' in prior.files ? 'src/App.tsx' : 'server/index.js');
+            setRun(true);
+            setRetry(null);
+            setChatError(null);
+            showVersions(false);
+            setViewMode('preview');
+          }}
+        />
+      )}
       {publishOpen && (
         <GitHubDialog
           onPublished={setPublishedUrl}
@@ -343,9 +427,24 @@ function Workspace({ theme, onThemeToggle, entry, id, owner }: WorkspaceProps) {
         >
           <PanelLeft />
         </button>
-        <strong className="project truncate" title={title}>
+        <button
+          className="project truncate text-left"
+          title="Rename project"
+          onClick={() => {
+            const name = window.prompt('Project name', title)?.trim();
+            if (name) setCustomTitle(name.slice(0, 120));
+          }}
+        >
           {title}
-        </strong>
+        </button>
+        <button
+          className="btn"
+          title="Version history"
+          disabled={planning || unsafe || save.status !== 'Saved'}
+          onClick={() => showVersions(true)}
+        >
+          <History />
+        </button>
         <span className="save-state" role="status">
           {hasUnsavedChanges ? 'Unsaved edits' : save.status}
         </span>
@@ -402,6 +501,34 @@ function Workspace({ theme, onThemeToggle, entry, id, owner }: WorkspaceProps) {
           {!publishedUrl && <span>Publish</span>}
         </button>
       </header>
+      {problem && !planning && (
+        <div className="repair row">
+          <details>
+            <summary>Preview issue · View error</summary>
+            <pre>{details}</pre>
+          </details>
+          <button
+            className="btn outline push"
+            disabled={disabled}
+            onClick={() => {
+              setIssue('');
+              restart();
+            }}
+          >
+            Retry
+          </button>
+          <button
+            className="btn primary"
+            disabled={disabled}
+            onClick={() => {
+              setMobileChat(true);
+              void send('Fix the preview error. Diagnostics:\n' + details, 'build', undefined, true);
+            }}
+          >
+            Fix with AI
+          </button>
+        </div>
+      )}
       {save.error && (
         <div className="inline-error" role="alert">
           Save failed. {save.error}{' '}
@@ -414,6 +541,7 @@ function Workspace({ theme, onThemeToggle, entry, id, owner }: WorkspaceProps) {
         <PanelGroup direction="horizontal">
           <Panel ref={sidebar} className="sidebar" defaultSize={31} minSize={23} maxSize={52} collapsible>
             <Steps
+              owner={owner}
               initialMode={
                 initialMode ?? messages[messages.length - 1]?.mode ?? (planning ? 'plan' : 'build')
               }
@@ -440,6 +568,9 @@ function Workspace({ theme, onThemeToggle, entry, id, owner }: WorkspaceProps) {
                 </div>
               ) : (
                 <Preview
+                  onIssue={setIssue}
+                  onThumbnail={thumbnail}
+                  saved={thumbnails && save.status === 'Saved'}
                   container={container}
                   status={status}
                   output={output}
@@ -513,6 +644,17 @@ function Workspace({ theme, onThemeToggle, entry, id, owner }: WorkspaceProps) {
             {viewMode === 'settings' && (
               <section className="sheet">
                 <h2>Workspace settings</h2>
+                {template?.projectType !== 'node' && (
+                  <label className="row">
+                    <input
+                      type="checkbox"
+                      style={{ width: 'auto' }}
+                      checked={thumbnails}
+                      onChange={(e) => setThumbnails(e.target.checked)}
+                    />{' '}
+                    Save a preview image on my dashboard
+                  </label>
+                )}
                 <p>
                   {template?.projectType} · {status.error || status.phase}
                 </p>

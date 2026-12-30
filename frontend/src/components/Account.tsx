@@ -1,8 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
 import { GoogleSignIn } from './GoogleSignIn';
-import { Link } from 'react-router-dom';
-import { ArrowUpRight, Clock3, Code2, Layers, Server, X } from 'lucide-react';
-import { api, type User, type Recent } from '../lib/account';
+
+import { X } from 'lucide-react';
+import { api, type User } from '../lib/account';
 import { messageFor } from '../lib/errors';
 
 export function Login({
@@ -21,6 +21,7 @@ export function Login({
   const dialog = useRef<HTMLDialogElement>(null);
   const [register, setRegister] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   useEffect(() => {
     dialog.current?.showModal();
@@ -32,6 +33,7 @@ export function Login({
     const data = Object.fromEntries(new FormData(e.currentTarget));
     setBusy(true);
     setError('');
+    setNotice('');
     try {
       const { user } = await api<{ user: User }>(register ? '/register' : '/login', data);
       done(user);
@@ -91,6 +93,35 @@ export function Login({
             autoComplete={register ? 'new-password' : 'current-password'}
           />
         </label>
+        {!register && (
+          <button
+            type="button"
+            className="btn"
+            disabled={busy}
+            onClick={async (e) => {
+              const input = e.currentTarget.form!.elements.namedItem('email') as HTMLInputElement;
+              if (!input.reportValidity()) return;
+              setNotice('');
+              setError('');
+              setBusy(true);
+              try {
+                const result = await api<{ local: boolean }>('/forgot', { email: input.value });
+                setNotice(
+                  'If this email has a password, check ' +
+                    (result.local ? 'backend/.data/mail' : 'your inbox') +
+                    ' for a reset link.',
+                );
+              } catch (e) {
+                setError(messageFor(e));
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            Forgot password?
+          </button>
+        )}
+        {notice && <p role="status">{notice}</p>}
         {error && (
           <p className="inline-error" role="alert">
             {error}
@@ -107,6 +138,7 @@ export function Login({
             onClick={() => {
               setRegister(!register);
               setError('');
+              setNotice('');
             }}
           >
             {register ? 'Already registered? Sign in' : 'New to Liftoff? Create account'}
@@ -114,77 +146,5 @@ export function Login({
         )}
       </form>
     </dialog>
-  );
-}
-
-export function RecentProjects({ user }: { user: User }) {
-  const [items, setItems] = useState<Recent[]>([]);
-  const [error, setError] = useState('');
-  const [all, setAll] = useState(false);
-  const [query, setQuery] = useState('');
-  useEffect(() => {
-    let active = true;
-    api<Recent[]>('/projects', undefined, user.id)
-      .then((rows) => {
-        if (active) setItems(rows);
-      })
-      .catch((e) => {
-        if (active) setError(messageFor(e));
-      });
-    return () => {
-      active = false;
-    };
-  }, [user.id]);
-  if (error)
-    return (
-      <p className="inline-error" role="alert">
-        {error}
-      </p>
-    );
-  if (!items.length) return null;
-  const visible = all
-    ? items.filter((item) => item.title.toLowerCase().includes(query.toLowerCase()))
-    : items.slice(0, 4);
-  return (
-    <section className="recent">
-      <div className="row">
-        <Clock3 size={17} />
-        <h2>{all ? 'All projects' : 'Recent projects'}</h2>
-        <button className="btn push" onClick={() => setAll(!all)}>
-          {all ? 'Recent' : 'View all (' + items.length + ')'}
-        </button>
-      </div>
-      {all && (
-        <input
-          aria-label="Search projects"
-          placeholder="Search projects"
-          type="search"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-      )}
-      <div className="projects">
-        {visible.map((item) => {
-          const Icon = item.kind === 'node' ? Server : item.kind === 'fullstack' ? Layers : Code2;
-          return (
-            <Link key={item.id} title={item.title} to={'/builder/' + item.id}>
-              <Icon size={21} />
-              <div className="min-w-0">
-                <strong className="block truncate">{item.title}</strong>
-                <small>
-                  {{ node: 'Node API', react: 'React', fullstack: 'Full stack', auto: 'Plan' }[item.kind]} ·{' '}
-                  {new Date(item.opened).toLocaleString(undefined, {
-                    dateStyle: 'medium',
-                    timeStyle: 'short',
-                  })}
-                </small>
-              </div>
-              <ArrowUpRight size={16} />
-            </Link>
-          );
-        })}
-      </div>
-      {!visible.length && <p>No matching projects.</p>}
-    </section>
   );
 }

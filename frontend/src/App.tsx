@@ -1,3 +1,4 @@
+import { AccountAction } from './components/Profile';
 import LandingPage from './pages/LandingPage';
 import { BrowserRouter, Routes, Route, Navigate, useParams, useLocation, Link } from 'react-router-dom';
 import { lazy, Suspense, useEffect, useState } from 'react';
@@ -52,6 +53,13 @@ function Builder({ user, login, ...appearance }: Appearance & { user: User | nul
 }
 
 function App() {
+  const [action] = useState(() =>
+    /^#(verify|reset)=[a-f0-9]{64}$/.test(location.hash) ? location.hash : '',
+  );
+  useEffect(() => {
+    if (action) history.replaceState(history.state, '', location.pathname);
+  }, [action]);
+
   const [user, setUser] = useState<User | null>(null);
   const [googleEnabled, setGoogleEnabled] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -126,6 +134,7 @@ function App() {
           {error}
         </div>
       )}
+      {action && <AccountAction action={action} close={() => location.replace('/')} />}
       {dialog && (
         <Login
           googleEnabled={googleEnabled}
@@ -144,7 +153,13 @@ function App() {
               <Route
                 path="/"
                 element={
-                  <LandingPage googleEnabled={googleEnabled} {...appearance} {...auth} logout={logout} />
+                  <LandingPage
+                    update={update}
+                    googleEnabled={googleEnabled}
+                    {...appearance}
+                    {...auth}
+                    logout={logout}
+                  />
                 }
               />
               <Route path="/builder/:id" element={<Builder {...appearance} {...auth} />} />

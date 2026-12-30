@@ -13,7 +13,15 @@ import {
 
 const root = { method: 'GET', path: '/', body: '', description: 'Service index' };
 
-export default function ApiExplorer({ container, port }: { container: WebContainer; port: number }) {
+export default function ApiExplorer({
+  onIssue,
+  container,
+  port,
+}: {
+  onIssue: (issue: string) => void;
+  container: WebContainer;
+  port: number;
+}) {
   const [index, setIndex] = useState<ReturnType<typeof readIndex>>();
   const [error, setError] = useState('');
   const [selected, select] = useState<Endpoint>();
@@ -45,7 +53,13 @@ export default function ApiExplorer({ container, port }: { container: WebContain
 
   if (selected)
     return (
-      <RequestForm endpoint={selected} back={() => select(undefined)} container={container} port={port} />
+      <RequestForm
+        onIssue={onIssue}
+        endpoint={selected}
+        back={() => select(undefined)}
+        container={container}
+        port={port}
+      />
     );
   const filtered = index?.endpoints.filter((item) =>
     [item.method, item.path, item.description].join(' ').toLowerCase().includes(search.toLowerCase()),
@@ -97,11 +111,13 @@ export default function ApiExplorer({ container, port }: { container: WebContain
 }
 
 function RequestForm({
+  onIssue,
   endpoint,
   container,
   port,
   back,
 }: {
+  onIssue: (issue: string) => void;
   endpoint: Endpoint;
   container: WebContainer;
   port: number;
@@ -124,7 +140,10 @@ function RequestForm({
       const request = prepareRequest(method, path.trim(), body, headers);
       setBusy(true);
       current.current = new AbortController();
-      setResult(await sendRequest(container, port, request, current.current.signal));
+      const response = await sendRequest(container, port, request, current.current.signal);
+      setResult(response);
+      if (response.status >= 500)
+        onIssue(method + ' ' + path.split('?')[0] + ' returned HTTP ' + response.status);
     } catch (err) {
       setError(
         err instanceof Error && !(err instanceof SyntaxError)

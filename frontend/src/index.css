@@ -998,7 +998,6 @@ details[open] > summary svg:last-child {
   margin: 16px 0 6px;
 }
 .login p,
-.recent small,
 .identity,
 .save-state {
   color: var(--muted);
@@ -1010,8 +1009,7 @@ details[open] > summary svg:last-child {
   margin-top: 22px;
   font-size: 14px;
 }
-.login input,
-.recent input {
+.login input {
   display: block;
   width: 100%;
   border: 1px solid var(--line);
@@ -1021,8 +1019,7 @@ details[open] > summary svg:last-child {
   margin-top: 6px;
   color: var(--ink);
 }
-.login input:focus,
-.recent input:focus {
+.login input:focus {
   outline: 1px solid var(--accent);
 }
 .login form .primary {
@@ -1034,56 +1031,12 @@ details[open] > summary svg:last-child {
 .identity {
   max-width: 190px;
 }
-.recent {
-  text-align: left;
-  margin: 48px auto 0;
-  background: var(--base);
-  border: 1px solid var(--line);
-  border-radius: 18px;
-  padding: 18px;
-  font-size: 14px;
-}
-.recent h2 {
-  font-size: 16px;
-  font-weight: 600;
-}
-.projects {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  margin-top: 12px;
-}
-.projects a {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 12px;
-  padding: 15px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-}
-.projects a:hover {
-  background: var(--hover);
-}
-.projects a svg {
-  color: var(--accent);
-}
-.projects a strong {
-  font-weight: 500;
-}
-.projects small {
-  font-size: 11px;
-}
 .save-state {
   margin-right: 8px;
   white-space: nowrap;
   font-size: 12px;
 }
 @media (max-width: 760px) {
-  .projects {
-    grid-template-columns: 1fr;
-  }
   .identity,
   .repo-label,
   .save-state {
@@ -1135,4 +1088,305 @@ details[open] > summary svg:last-child {
   height: 1px;
   background: var(--line);
   flex: 1;
+}
+
+/* Project library */
+.avatar {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+}
+.project-nav {
+  position: fixed;
+  inset: 0 auto 0 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 20px 14px;
+  width: 216px;
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+}
+.project-nav .btn {
+  justify-content: flex-start;
+  gap: 12px;
+  height: 40px;
+}
+.project-nav .btn:first-child {
+  margin-bottom: 24px;
+}
+.project-nav .btn:last-child {
+  margin-top: auto;
+}
+@media (min-width: 1001px) {
+  .launch.with-nav {
+    padding-left: 216px;
+  }
+}
+@media (max-width: 1000px) {
+  .project-nav {
+    box-shadow: 0 0 0 100vw #0006;
+  }
+}
+.launch main.browse {
+  width: min(1050px, 92%);
+  margin: 0 auto;
+}
+.library {
+  margin: 40px auto 0;
+  text-align: left;
+}
+.browse .library {
+  margin-top: 0;
+}
+.library h2,
+.work-dialog h2 {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.5px;
+}
+.browse h2 {
+  font-size: 26px;
+}
+.filters {
+  margin: 20px 0;
+}
+.filters input {
+  flex: 1;
+  min-width: 0;
+}
+.projects {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(285px, 100%), 1fr));
+  gap: 16px;
+  margin-top: 15px;
+}
+.projects article {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  overflow: hidden;
+  min-width: 0;
+}
+.projects article:hover {
+  border-color: var(--muted);
+}
+.projects a {
+  display: block;
+  flex: 1;
+  min-width: 0;
+}
+.projects a:focus-visible {
+  outline-offset: -3px;
+}
+.cover {
+  display: grid;
+  place-items: center;
+  height: 135px;
+  background: linear-gradient(130deg, var(--tint), var(--raised));
+  color: var(--accent);
+  overflow: hidden;
+}
+.cover svg {
+  width: 32px;
+  height: 32px;
+}
+.cover img {
+  width: 100%;
+  height: 135px;
+  object-fit: cover;
+  object-position: top;
+}
+.projects .truncate {
+  padding: 14px 16px 6px;
+}
+.projects .row {
+  padding: 0 8px 8px;
+}
+.projects .row button:first-child {
+  margin-right: auto;
+}
+.projects small {
+  display: block;
+  color: var(--muted);
+  margin-top: 3px;
+}
+.projects.list {
+  grid-template-columns: 1fr;
+}
+@media (min-width: 640px) {
+  .projects.list article,
+  .projects.list a {
+    display: flex;
+    align-items: center;
+  }
+  .list .cover,
+  .list .cover img {
+    width: 125px;
+    height: 96px;
+    flex-shrink: 0;
+  }
+  .list .row {
+    padding-bottom: 0;
+  }
+}
+@media (max-width: 520px) {
+  .launch .bar a.btn {
+    display: none;
+  }
+  .launch .bar {
+    flex-wrap: wrap;
+  }
+  .launch .bar .brand {
+    font-size: 17px;
+  }
+  .launch .bar .btn {
+    padding: 0 5px;
+  }
+}
+/* Workspace dialogs */
+.work-dialog {
+  margin: auto;
+  background: var(--panel);
+  color: var(--ink);
+  padding: 22px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  width: min(94vw, 760px);
+  max-height: 90dvh;
+  text-align: left;
+  font-size: 14px;
+  box-shadow: 0 22px 90px #0005;
+  overflow: auto;
+}
+.work-dialog::backdrop {
+  background: #08080ba8;
+  backdrop-filter: blur(5px);
+}
+.work-dialog > header {
+  margin-bottom: 18px;
+}
+.work-dialog:has(.preferences) {
+  width: min(94vw, 460px);
+}
+.preferences,
+.preferences form {
+  display: grid;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.preferences label {
+  display: grid;
+  gap: 6px;
+  color: var(--muted);
+}
+.preferences input,
+.filters input,
+.filters select,
+.work-dialog select,
+.composer .work-dialog textarea {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--base);
+  color: var(--ink);
+  max-width: 100%;
+}
+.preferences h3 {
+  font-weight: 600;
+}
+.preferences progress {
+  width: 100%;
+  accent-color: var(--action);
+}
+.preferences summary,
+.repair summary {
+  cursor: pointer;
+  padding: 6px 0;
+  color: var(--accent);
+}
+.versions {
+  max-height: 20dvh;
+  overflow: auto;
+  margin-bottom: 12px;
+}
+.versions .btn:last-child {
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-start;
+}
+.versions small {
+  margin-left: auto;
+  color: var(--muted);
+}
+.changes {
+  margin: 14px 0;
+}
+.changes pre,
+.repair pre {
+  overflow: auto;
+  max-height: 42dvh;
+  padding: 14px;
+  border-radius: 10px;
+  background: var(--base);
+  margin-top: 10px;
+  font: 12px/1.65 monospace;
+}
+.changes pre span {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+}
+.plus {
+  background: #36bd7730;
+}
+.minus {
+  background: #ed435330;
+}
+.repair {
+  padding: 6px 12px;
+  flex-wrap: wrap;
+  background: var(--tint);
+}
+.repair details {
+  min-width: 0;
+  max-width: 100%;
+}
+.repair details[open] {
+  width: 100%;
+}
+.repair pre {
+  max-height: 22dvh;
+}
+.prompt-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 4px 0;
+}
+.prompt-tools .btn {
+  font-size: 12px;
+  padding: 0 6px;
+  gap: 6px;
+}
+.prompt-tools img {
+  height: 36px;
+  border-radius: 5px;
+}
+.prompt-tools small {
+  color: var(--accent);
+}
+.composer .work-dialog textarea {
+  width: 100%;
+  height: 28vh;
+  resize: vertical;
+  margin-bottom: 12px;
+  font-size: 14px;
+}
+.bubble img {
+  max-height: 155px;
+  border-radius: 9px;
+  margin-bottom: 8px;
 }

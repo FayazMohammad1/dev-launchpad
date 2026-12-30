@@ -1,6 +1,6 @@
 import { checkResponse } from './errors.ts';
 export type Mode = 'build' | 'plan' | 'ask';
-export type Message = { role: 'user' | 'model'; content: string; mode?: Mode };
+export type Message = { image?: string; role: 'user' | 'model'; content: string; mode?: Mode };
 
 // Some replies escape the whole Markdown document. Keep literal escapes inside code.
 export function normalizeMarkdown(text: string) {

@@ -1,3 +1,4 @@
+import { PromptTools } from './PromptTools';
 import { memo, useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
@@ -107,15 +108,28 @@ const Answer = memo(function Answer({
 interface Props {
   initialMode: Mode;
   retry: Message | null;
+  owner: string;
   messages: Message[];
   pending: Message | null;
   stream: string;
   error: string | null;
-  send: (text: string, mode: Mode) => Promise<boolean>;
+  send: (text: string, mode: Mode, image?: string) => Promise<boolean>;
   stop: () => void;
 }
 
-export default function Steps({ initialMode, retry, messages, pending, stream, error, send, stop }: Props) {
+export default function Steps({
+  owner,
+  initialMode,
+  retry,
+  messages,
+  pending,
+  stream,
+  error,
+  send,
+  stop,
+}: Props) {
+  const [image, setImage] = useState('');
+  const [tool, busy] = useState(false);
   const [input, setInput] = useState('');
   const [mode, setMode] = useState<Mode>(initialMode);
   const [away, setAway] = useState(false);
@@ -129,11 +143,13 @@ export default function Steps({ initialMode, retry, messages, pending, stream, e
   useEffect(() => {
     if (!away) bottom();
   }, [messages, stream, pending, error, away]);
-  async function submit(text = input, requested = mode) {
-    if (!text.trim() || pending) return;
+  async function submit(text = input, requested = mode, attachment = image) {
+    if (tool || !text.trim() || pending) return;
     setAway(false);
     setInput('');
-    if (!(await send(text, requested))) {
+    setImage('');
+    if (!(await send(text, requested, attachment))) {
+      setImage(attachment);
       setInput(text);
     } else {
       setMode(requested);
@@ -152,6 +168,7 @@ export default function Steps({ initialMode, retry, messages, pending, stream, e
         {messages.map((message, i) =>
           message.role === 'user' ? (
             <p className="bubble" key={i}>
+              {message.image && <img src={message.image} alt="Reference screenshot" />}
               {message.content}
             </p>
           ) : (
@@ -167,7 +184,7 @@ export default function Steps({ initialMode, retry, messages, pending, stream, e
         {retry && <p className="bubble">{retry.content}</p>}
 
         {retry && (
-          <button className="btn outline" onClick={() => submit(retry.content, retry.mode)}>
+          <button className="btn outline" onClick={() => submit(retry.content, retry.mode, retry.image)}>
             Retry
           </button>
         )}
@@ -208,12 +225,21 @@ export default function Steps({ initialMode, retry, messages, pending, stream, e
             <ArrowDown />
           </button>
         )}
+        <PromptTools
+          value={input}
+          setValue={setInput}
+          image={image}
+          setImage={setImage}
+          owner={owner}
+          disabled={!!pending || tool}
+          busy={busy}
+        />
         <textarea
           ref={box}
           aria-label="Message Liftoff"
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          disabled={!!pending}
+          disabled={!!pending || tool}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
@@ -233,7 +259,7 @@ export default function Steps({ initialMode, retry, messages, pending, stream, e
         <div className="row">
           <select
             aria-label="Response mode"
-            disabled={!!pending}
+            disabled={!!pending || tool}
             value={mode}
             onChange={(e) => setMode(e.target.value as Mode)}
           >
@@ -249,7 +275,7 @@ export default function Steps({ initialMode, retry, messages, pending, stream, e
             <button
               title="Send message"
               className="btn primary push"
-              disabled={!input.trim()}
+              disabled={tool || !input.trim()}
               onClick={() => submit()}
             >
               <ArrowUp />
