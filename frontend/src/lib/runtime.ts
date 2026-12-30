@@ -2,7 +2,7 @@ import type { FileSystemTree, WebContainer, WebContainerProcess } from '@webcont
 import { validPath } from './boltParser.ts';
 
 type Files = Record<string, string>;
-export type Status = { phase: string; url?: string; error?: string };
+export type Status = { phase: string; port?: number; url?: string; error?: string };
 
 export class ProjectRuntime {
   private mounted = new Map<string, string>();
@@ -105,9 +105,9 @@ export class ProjectRuntime {
 
   private async start(script: string) {
     this.status({ phase: 'Starting server…' });
-    const unsubscribe = this.container.on('server-ready', (_, url) => {
+    const unsubscribe = this.container.on('server-ready', (port, url) => {
       this.cleanup?.();
-      if (!this.disposed) this.status({ phase: 'Running', url });
+      if (!this.disposed) this.status({ phase: 'Running', port, url });
     });
     const timer = setTimeout(() => {
       this.cleanup?.();

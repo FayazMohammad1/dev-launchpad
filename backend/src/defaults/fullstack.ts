@@ -71,7 +71,7 @@ export default function App() {
         setError('');
       } catch { setError('Could not save item'); }
     }}>
-      <input className="border p-2" required name="name" aria-label="Item name" />
+      <input className="border p-2 dark:bg-slate-800 dark:border-slate-600" required name="name" aria-label="Item name" />
       <button className="rounded bg-blue-600 px-4 text-white">Add item</button>
     </form>
     {error && <p role="alert">{error}</p>}

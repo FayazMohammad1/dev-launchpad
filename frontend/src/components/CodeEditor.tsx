@@ -212,10 +212,10 @@ function CodeEditor({ readOnly = false, file, files, theme, onSaveFile, onDirtyC
   };
 
   return (
-    <div className="h-full flex flex-col bg-[#0d1117]">
+    <div className="h-full flex flex-col bg-[var(--panel)]">
       {/* Header */}
-      <div className="flex items-center justify-between px-4 py-2 border-b border-[#30363d]">
-        <div className="flex items-center gap-0 text-sm relative">
+      <div className="flex flex-wrap items-center justify-between gap-y-1 px-2 py-2 border-b border-[var(--line)]">
+        <div className="flex flex-wrap items-center gap-0 text-sm relative min-w-0">
           {pathParts.map((part, index) => {
             // Calculate the base path for this breadcrumb level
             const levelBasePath = index === 0 ? "" : pathParts.slice(0, index).join("/");
@@ -232,8 +232,8 @@ function CodeEditor({ readOnly = false, file, files, theme, onSaveFile, onDirtyC
               <div key={index} className="flex items-center relative">
                 <button
                   onClick={() => handleBreadcrumbClick(index)}
-                  className={`flex items-center gap-1 px-2 py-0.5 rounded hover:bg-[#21262d] transition-colors ${
-                    index === pathParts.length - 1 ? 'text-blue-300 font-medium' : 'text-gray-300'
+                  className={`flex items-center gap-1 px-2 py-0.5 rounded hover:bg-[var(--hover)] transition-colors ${
+                    index === pathParts.length - 1 ? 'text-[color:var(--accent)] font-medium' : 'text-[color:var(--ink)]'
                   }`}
                 >
                   <span className="text-xs">{part}</span>
@@ -244,27 +244,27 @@ function CodeEditor({ readOnly = false, file, files, theme, onSaveFile, onDirtyC
                 {isDropdownOpen && displayItems.length > 0 && (
                   <div
                     ref={dropdownRef}
-                    className="absolute top-full left-0 mt-0.5 bg-[#161b22] border border-[#30363d] rounded shadow-lg z-50 min-w-[250px] max-h-[400px] overflow-y-auto"
+                    className="absolute top-full left-0 mt-0.5 bg-[var(--raised)] border border-[var(--line)] rounded shadow-lg z-50 min-w-[250px] max-h-[400px] overflow-y-auto"
                   >
                     {breadcrumbExpandedPath && breadcrumbExpandedPath !== levelBasePath && (
-                      <div className="sticky top-0 bg-[#161b22] border-b border-[#30363d] px-2 py-2">
-                        <div className="text-xs text-gray-400 truncate">{breadcrumbExpandedPath}</div>
+                      <div className="sticky top-0 bg-[var(--raised)] border-b border-[var(--line)] px-2 py-2">
+                        <div className="text-xs text-[color:var(--muted)] truncate">{breadcrumbExpandedPath}</div>
                       </div>
                     )}
                     {displayItems.map((item) => (
                       <button
                         key={item.path}
                         onClick={() => handleItemSelect(item.path, item.isFolder)}
-                        className={`w-full flex items-center gap-2 px-2 py-1.5 text-xs text-left hover:bg-[#21262d] transition-colors ${
+                        className={`w-full flex items-center gap-2 px-2 py-1.5 text-xs text-left hover:bg-[var(--hover)] transition-colors ${
                           file === item.path && !item.isFolder
-                            ? 'bg-blue-600/20 border-l-2 border-blue-500 text-blue-300'
-                            : 'text-gray-300'
+                            ? 'bg-[var(--tint)] border-l-2 border-[var(--accent)] text-[color:var(--accent)]'
+                            : 'text-[color:var(--ink)]'
                         }`}
                       >
                         {item.isFolder ? (
-                          <ChevronRight className="w-3 h-3 text-gray-400 flex-shrink-0" />
+                          <ChevronRight className="w-3 h-3 text-[color:var(--muted)] flex-shrink-0" />
                         ) : (
-                          <FileIcon className="w-3 h-3 text-blue-400 flex-shrink-0" />
+                          <FileIcon className="w-3 h-3 text-[color:var(--accent)] flex-shrink-0" />
                         )}
                         <span>{item.name}</span>
                       </button>
@@ -282,7 +282,7 @@ function CodeEditor({ readOnly = false, file, files, theme, onSaveFile, onDirtyC
             <button
               onClick={handleSave}
               disabled={saving || readOnly}
-              className="flex items-center gap-2 px-3 py-1.5 text-sm text-white bg-blue-600 hover:bg-blue-700 disabled:bg-gray-600 rounded transition-colors"
+              className="flex items-center gap-2 px-3 py-1.5 text-sm text-[color:var(--ink)] bg-[var(--action)] !text-white hover:opacity-90 disabled:bg-gray-600 rounded transition-colors"
             >
               <Save className="w-4 h-4" />
               {saving ? "Saving..." : "Save"}
@@ -290,7 +290,7 @@ function CodeEditor({ readOnly = false, file, files, theme, onSaveFile, onDirtyC
           )}
           <button
             onClick={handleCopy}
-            className="flex items-center gap-2 px-3 py-1.5 text-sm text-gray-400 hover:text-white hover:bg-[#21262d] rounded transition-colors"
+            className="flex items-center gap-2 px-3 py-1.5 text-sm text-[color:var(--muted)] hover:text-[color:var(--ink)] hover:bg-[var(--hover)] rounded transition-colors"
           >
             {copied ? (
               <>
@@ -319,7 +319,7 @@ function CodeEditor({ readOnly = false, file, files, theme, onSaveFile, onDirtyC
             editorRef.current = editor;
           }}
           options={{
-            minimap: { enabled: true },
+            minimap: { enabled: false },
             fontSize: 13,
             lineNumbers: "on",
             scrollBeyondLastLine: true,

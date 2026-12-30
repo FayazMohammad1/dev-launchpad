@@ -1,173 +1,239 @@
-import { useState } from 'react';
-import { Sparkles, Zap, Check } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ArrowUp, Github, Globe, LayoutDashboard, Layers, Moon, Server, Sun, Wand2 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { TEMPLATE_URL, CHAT_URL } from '../lib/config';
-import parseBoltArtifact from '../lib/boltParser';
+import { messageFor } from '../lib/errors';
+import { GoogleSignIn } from '../components/GoogleSignIn';
+import { RecentProjects } from '../components/Account';
+import type { User } from '../lib/account';
+import { loadTemplate } from '../lib/template';
 
-function LandingPage() {
+const starters = [
+  {
+    name: 'Portfolio',
+    icon: Globe,
+    type: 'react',
+    prompt:
+      'Create a portfolio for a product designer with case studies, project filters and a contact section.',
+  },
+  {
+    name: 'Dashboard',
+    icon: LayoutDashboard,
+    type: 'react',
+    prompt:
+      'Build a sales dashboard with interactive revenue charts, date filters and a searchable orders table.',
+  },
+  {
+    name: 'REST API',
+    icon: Server,
+    type: 'node',
+    prompt: 'Build a REST API for inventory with product search, stock updates and validation.',
+  },
+  {
+    name: 'Booking app',
+    icon: Layers,
+    type: 'fullstack',
+    prompt:
+      'Create a studio booking app with a weekly calendar, available slots and a backend that prevents double bookings.',
+  },
+];
+
+const examples = [
+  'Build a project tracker for my team with deadlines and a Kanban board…',
+  'Design a photography portfolio with a filterable gallery…',
+  'Create an inventory REST API with stock alerts and product search…',
+  'Build a full-stack booking app that prevents double bookings…',
+  'Make a sales dashboard with interactive charts and date filters…',
+];
+
+export default function LandingPage({
+  theme,
+  onThemeToggle,
+  user,
+  login,
+  logout,
+  googleEnabled,
+}: {
+  user: User | null;
+  login: () => void;
+  logout: () => void;
+  googleEnabled: boolean;
+  theme: string;
+  onThemeToggle: () => void;
+}) {
   const [prompt, setPrompt] = useState('');
   const [projectType, setProjectType] = useState('auto');
+  const [plan, setPlan] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const input = useRef<HTMLTextAreaElement>(null);
   const navigate = useNavigate();
 
-  const handleSubmit = async () => {
+  const [example, setExample] = useState(0);
+  const [focused, setFocused] = useState(false);
+  useEffect(() => {
+    if (prompt || focused || loading) return;
+    const timer = setInterval(() => setExample((index) => (index + 1) % examples.length), 4500);
+    return () => clearInterval(timer);
+  }, [prompt, focused, loading]);
+
+  async function submit() {
     if (loading || !prompt.trim()) return;
-
+    if (!user) return login();
     setLoading(true);
-    setError(null);
-
+    setError('');
     try {
-      const res = await fetch(TEMPLATE_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt, projectType }),
+      const starter = plan
+        ? { projectType }
+        : await loadTemplate(prompt, projectType, AbortSignal.timeout(60000));
+      navigate('/builder/' + crypto.randomUUID(), {
+        state: {
+          owner: user.id,
+          entry: {
+            revision: 0,
+            snapshot: { prompt: prompt.trim(), projectType, files: {}, history: [], ...starter },
+            initialMode: plan ? 'plan' : 'build',
+          },
+        },
       });
-
-      const data = await res.json();
-
-      if (!res.ok) {
-        setError(data?.error || 'Template generation failed');
-        setLoading(false);
-        return;
-      }
-
-      // Assemble messages for /chat: include all template prompts then the user prompt
-      const messages: Array<{ role: string; content: string }> = [];
-      if (Array.isArray(data?.prompts)) {
-        data.prompts.forEach((p: string) => {
-          messages.push({ role: 'user', content: String(p) });
-        });
-      }
-      // user's original instruction as final message
-      messages.push({ role: 'user', content: prompt });
-
-      // Call /chat
-      const chatRes = await fetch(CHAT_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages, projectType: data.projectType }),
-      });
-      const chatResponseBody = await chatRes.json();
-      if (!chatRes.ok) throw new Error(chatResponseBody?.error || 'Chat generation failed');
-
-      // Parse files from chat response (expected boltArtifact)
-      const responseText = chatResponseBody?.response || chatResponseBody?.text || '';
-      const chatFiles = parseBoltArtifact(responseText);
-
-      if (!Object.keys(chatFiles).length) throw new Error('No project files returned. Try a more specific request.');
-
-      // Parse files from template uiPrompts
-      const templateFiles: Record<string, string> = {};
-      if (Array.isArray(data?.uiPrompts)) {
-        data.uiPrompts.forEach((prompt: string) => {
-          const parsed = parseBoltArtifact(prompt);
-          Object.assign(templateFiles, parsed);
-        });
-      }
-
-      // Merge template files and chat files (chat files override template files)
-      const mergedFiles = { ...templateFiles, ...chatFiles };
-
-      // Navigate to builder and pass prompt + template + chat + merged files
-      navigate('/builder', { state: { prompt, template: data, chat: chatResponseBody, files: mergedFiles } });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Network error');
+      setError(messageFor(err));
     } finally {
       setLoading(false);
     }
-  };
-
-  const handleKeyPress = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      handleSubmit();
-    }
-  };
+  }
 
   return (
-    <div className="min-h-screen bg-[#0d1117] flex items-center justify-center p-8">
-      <div className="max-w-4xl w-full">
-        <div className="text-center mb-12">
-          <div className="flex items-center justify-center mb-4">
-            <Zap className="w-12 h-12 text-blue-500" />
-          </div>
-          <h1 className="text-5xl font-bold text-white mb-4">
-            Build Your App with AI
-          </h1>
-          <p className="text-xl text-gray-400">
-            Describe your application and watch it come to life
-          </p>
-        </div>
-
-        <div className="bg-[#161b22] rounded-lg border border-[#30363d] p-6 mb-8">
-          <div role="group" aria-label="Project type" className="flex flex-wrap gap-2 mb-4">
-            {Object.entries({ auto: 'Auto detect', react: 'React frontend', node: 'Node API', fullstack: 'Full stack' }).map(([value, label]) => (
-              <button key={value} disabled={loading} aria-pressed={projectType === value}
-                onClick={() => setProjectType(value)}
-                className={`rounded-md px-3 py-2 text-sm ${projectType === value ? 'bg-blue-600 text-white' : 'text-gray-400 hover:bg-[#21262d]'}`}>
-                {label}
+    <div className="launch">
+      <div className="sky" aria-hidden="true">
+        <svg viewBox="0 0 1440 450" preserveAspectRatio="none">
+          {Array.from({ length: 56 }, (_, i) => (
+            <path
+              key={i}
+              d={`M-80 ${95 + i * 6} C370 ${525 - i * 4} 970 ${70 + i * 6} 1520 ${340 - i * 5}`}
+            />
+          ))}
+        </svg>
+      </div>
+      <header className="bar">
+        <strong className="brand">
+          <img src="/liftoff.svg" alt="" />
+          Liftoff
+        </strong>
+        <div className="row">
+          <a
+            href="https://github.com/FayazMohammad1/dev-launchpad"
+            target="_blank"
+            rel="noreferrer"
+            className="btn"
+          >
+            <Github />
+            <span className="repo-label">GitHub</span>
+          </a>
+          <button
+            className="btn"
+            onClick={onThemeToggle}
+            title={theme === 'dark' ? 'Use light mode' : 'Use dark mode'}
+          >
+            {theme === 'dark' ? <Sun /> : <Moon />}
+          </button>
+          {user ? (
+            <>
+              <span className="identity truncate" title={user.email}>
+                {user.email}
+              </span>
+              {googleEnabled && !user.googleLinked && <GoogleSignIn link expected={user.id} />}
+              <button className="btn outline" onClick={logout}>
+                Sign out
               </button>
-            ))}
-          </div>
-          <textarea disabled={loading}
+            </>
+          ) : (
+            <button className="btn primary" onClick={login}>
+              Sign in
+            </button>
+          )}
+        </div>
+      </header>
+      <main>
+        <h1>
+          What will you <em>build?</em>
+        </h1>
+        <p>Describe your idea. Watch it become a working app.</p>
+        <div className="composer">
+          <textarea
+            ref={input}
+            aria-label="Project description"
+            aria-describedby={error ? 'prompt-error' : undefined}
             value={prompt}
-            onChange={(e) => setPrompt(e.target.value)}
-            onKeyDown={handleKeyPress}
-            placeholder="Describe the app you want to build..."
-            className="w-full bg-[#0d1117] text-white border border-[#30363d] rounded-lg p-4 min-h-[150px] resize-none focus:outline-none focus:border-blue-500 transition-colors placeholder-gray-500"
+            disabled={loading}
+            onChange={(e) => {
+              setPrompt(e.target.value);
+              setError('');
+            }}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+            placeholder={examples[example]}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                void submit();
+              }
+            }}
           />
-
-          <div className="flex justify-end mt-4">
-            <div className="flex items-center gap-3 mr-4">
-              {error && <div className="text-red-400 text-sm">{error}</div>}
+          <div className="row">
+            <div className="choice">
+              <Wand2 />
+              <select
+                aria-label="Project type"
+                value={projectType}
+                disabled={loading}
+                onChange={(e) => setProjectType(e.target.value)}
+              >
+                <option value="auto">Auto detect</option>
+                <option value="react">React frontend</option>
+                <option value="node">Node API</option>
+                <option value="fullstack">Full stack</option>
+              </select>
             </div>
-
             <button
-              onClick={handleSubmit}
-              disabled={!prompt.trim() || loading}
-              className="bg-blue-600 hover:bg-blue-700 disabled:bg-gray-700 disabled:cursor-not-allowed text-white px-8 py-3 rounded-lg font-medium transition-colors flex items-center gap-2"
+              className="btn push"
+              aria-pressed={plan}
+              disabled={loading}
+              onClick={() => setPlan(!plan)}
+              title="Plan first, without writing code"
             >
-              <Sparkles className="w-5 h-5" />
-              {loading ? 'Generating...' : 'Generate'}
+              Plan
+            </button>
+            <button className="btn primary" disabled={loading || !prompt.trim()} onClick={submit}>
+              {loading ? 'Preparing…' : plan ? 'Plan project' : 'Build'}
+              <ArrowUp />
             </button>
           </div>
         </div>
-
-        <div className="grid sm:grid-cols-3 gap-6">
-          <div className="bg-[#161b22] border border-[#30363d] rounded-lg p-6">
-            <div className="flex items-center gap-3 mb-3">
-              <div className="w-10 h-10 rounded-full bg-blue-500/20 flex items-center justify-center">
-                <Sparkles className="w-5 h-5 text-blue-400" />
-              </div>
-              <h3 className="text-white font-medium">AI-Powered</h3>
-            </div>
-            <p className="text-gray-400 text-sm">Advanced AI generates production-ready code</p>
-          </div>
-
-          <div className="bg-[#161b22] border border-[#30363d] rounded-lg p-6">
-            <div className="flex items-center gap-3 mb-3">
-              <div className="w-10 h-10 rounded-full bg-green-500/20 flex items-center justify-center">
-                <Zap className="w-5 h-5 text-green-400" />
-              </div>
-              <h3 className="text-white font-medium">Real-time</h3>
-            </div>
-            <p className="text-gray-400 text-sm">Watch your application build in real-time</p>
-          </div>
-
-          <div className="bg-[#161b22] border border-[#30363d] rounded-lg p-6">
-            <div className="flex items-center gap-3 mb-3">
-              <div className="w-10 h-10 rounded-full bg-purple-500/20 flex items-center justify-center">
-                <Check className="w-5 h-5 text-purple-400" />
-              </div>
-              <h3 className="text-white font-medium">Production Ready</h3>
-            </div>
-            <p className="text-gray-400 text-sm">Clean, maintainable code ready to deploy</p>
-          </div>
+        {error && (
+          <p id="prompt-error" className="inline-error" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="ideas">
+          {starters.map(({ name, icon: Icon, type, prompt }) => (
+            <button
+              className="btn"
+              key={name}
+              disabled={loading}
+              onClick={() => {
+                setError('');
+                setPrompt(prompt);
+                setProjectType(type);
+                input.current?.focus();
+              }}
+            >
+              <Icon />
+              {name}
+            </button>
+          ))}
         </div>
-      </div>
+        {user && <RecentProjects key={user.id} user={user} />}
+      </main>
     </div>
   );
 }
-
-export default LandingPage;

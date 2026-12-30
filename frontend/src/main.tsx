@@ -1,4 +1,5 @@
 import { createRoot } from 'react-dom/client';
+import { GoogleResult } from './components/GoogleSignIn';
 import App from './App.tsx';
 import './index.css';
 
@@ -18,5 +19,5 @@ if (!window.crossOriginIsolated) {
 }
 
 createRoot(document.getElementById('root')!).render(
-    <App />
+    location.pathname === '/google-result' ? <GoogleResult /> : <App />
 );

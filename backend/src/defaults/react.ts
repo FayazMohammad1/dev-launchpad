@@ -1,3 +1,4 @@
+import { themeToggle } from './theme.js';
 import { artifact, gitignore } from './artifact.js';
 
 export const reactFiles = {
@@ -87,6 +88,7 @@ export default tseslint.config(
 `,
   'tailwind.config.js': `/** @type {import('tailwindcss').Config} */
 export default {
+  darkMode: 'class',
   content: ['./index.html', './src/**/*.{js,ts,jsx,tsx}'],
   theme: {
     extend: {},
@@ -160,7 +162,7 @@ export default defineConfig({
 `,
   'src/App.tsx': `function App() {
   return (
-    <div className="min-h-screen bg-gray-100 flex items-center justify-center">
+    <div className="min-h-screen bg-gray-100 dark:bg-slate-950 dark:text-white flex items-center justify-center">
       <p>Start prompting (or editing) to see magic happen :)</p>
     </div>
   );
@@ -171,15 +173,19 @@ export default App;
   'src/index.css': `@tailwind base;
 @tailwind components;
 @tailwind utilities;
+@layer base { body { @apply bg-white text-slate-900 dark:bg-slate-950 dark:text-slate-100; } }
 `,
+  'src/ThemeToggle.tsx': themeToggle,
   'src/main.tsx': `import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
+import ThemeToggle from './ThemeToggle';
 import './index.css';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <App />
+    <ThemeToggle />
   </StrictMode>
 );
 `,

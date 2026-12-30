@@ -7,10 +7,12 @@ export function useWebContainer(files: Record<string, string>, run: boolean,
   const [container, setContainer] = useState<WebContainer>();
   const [runtime, setRuntime] = useState<ProjectRuntime>();
   const [status, setStatus] = useState<Status>({ phase: 'Initializing WebContainer…' });
-  const [output, setOutput] = useState<string[]>(['Open Preview to install dependencies and run your project.']);
+  const [output, setOutput] = useState<string[]>([]);
   const [attempt, setAttempt] = useState(0);
 
+  const enabled = Object.keys(files).length > 0;
   useEffect(() => {
+    if (!enabled) return;
     const log = (text: string) => {
       const clean = text.replace(/\p{Cc}\[[0-9;?]*[A-Za-z]/gu, '').trimEnd();
       if (clean) setOutput(prev => [...prev, ...clean.split('\n')].slice(-250));
@@ -42,7 +44,7 @@ export function useWebContainer(files: Record<string, string>, run: boolean,
       cancelled = true;
       project?.dispose();
     };
-  }, [onLock, attempt]);
+  }, [enabled, onLock, attempt]);
 
   useEffect(() => {
     void runtime?.sync(files, run);

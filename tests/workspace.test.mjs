@@ -76,3 +76,119 @@ test('mount precedes install, server readiness is captured, and edits restart on
   await runtime.sync(files, true);
   assert.equal(events.filter(x => x === 'npm install').length, 2);
 });
+
+import { describe as describeMessage, readChat } from '../frontend/src/lib/chat.ts';
+import { tablesFor } from '../frontend/src/lib/tables.ts';
+
+test('streaming shows completed files before the summary and tolerates split chunks', async () => {
+  const parts = [
+    '<plan><step filePath="src/App.tsx">Build menu</step></plan><boltArtifact>',
+    '<boltAction type="file" filePath="src/App.tsx">export default App;</boltAction>',
+    '</boltArtifact><summary>Added a menu</summary><keyFeatures><feature>Choose a dish</feature></keyFeatures>',
+  ];
+  const encoded = [...parts.map(text => JSON.stringify({ text })), '{"done":true}'].join('\n');
+  const response = new Response(new ReadableStream({ start(controller) {
+    for (let i=0; i<encoded.length; i+=13) controller.enqueue(new TextEncoder().encode(encoded.slice(i,i+13)));
+    controller.close();
+  }}), { headers: { 'Content-Type': 'application/x-ndjson' } });
+  const states = [];
+  const result = await readChat(response, value => states.push(describeMessage(value)));
+  assert.deepEqual(states[0].steps, [{ title: 'Build menu', path: 'src/App.tsx' }]);
+  assert.deepEqual(states[0].files, []);
+  assert.deepEqual(states[1].files, ['src/App.tsx']);
+  assert.equal(describeMessage(result).summary, 'Added a menu');
+  assert.deepEqual(describeMessage(result).features, ['Choose a dish']);
+  assert.equal(describeMessage('An answer without files.').intro, 'An answer without files.');
+});
+
+test('an interrupted stream never returns a partial artifact', async () => {
+  const response = new Response('{"text":"<boltArtifact>"}\n', { headers: { 'Content-Type': 'application/x-ndjson' } });
+  await assert.rejects(readChat(response, () => {}), /interrupted/);
+});
+
+test('record collections show as tables, other JSON stays available as raw data', () => {
+  const tables = tablesFor({ items: [{ id: 1 }, { id: 2, note: 'new' }], empty: [], tags: ['red'] });
+  assert.equal(tables.length, 2);
+  assert.deepEqual(tables[0].columns, ['id', 'note']);
+  assert.equal(tables[1].rows.length, 0);
+  assert.equal(tablesFor([{ amount: 1 }])[0].name, 'Records');
+  assert.deepEqual(tablesFor({ status: 'active' }), []);
+  assert.deepEqual(tablesFor(null), []);
+});
+
+import { normalizeMarkdown } from '../frontend/src/lib/chat.ts';
+import { readIndex, prepareRequest } from '../frontend/src/lib/apiExplorer.ts';
+
+test('escaped reply formatting is restored without altering code', () => {
+  assert.equal(normalizeMarkdown('\\### 1. \\*\\*Overview\\*\\*\n\\* \\*\\*Read\\*\\* \\`GET /\\`'),
+    '### 1. **Overview**\n* **Read** `GET /`');
+  assert.equal(normalizeMarkdown('### Example\n`a\\*b`'), '### Example\n`a\\*b`');
+  assert.equal(describeMessage('<boltArtifact></boltArtifact><summary>Created a').summary,'Created a');
+});
+
+test('stream exposes partial prose before the response is closed', async () => {
+  const {promise, resolve} = Promise.withResolvers();
+  let writer;
+  const stream = new ReadableStream({start(controller) {writer = controller;}});
+  const response = new Response(stream,{headers:{'Content-Type':'application/x-ndjson'}});
+  const result = readChat(response,resolve);
+  writer.enqueue(new TextEncoder().encode('{"text":"First"}\n'));
+  assert.equal(await promise,'First');
+  writer.enqueue(new TextEncoder().encode('{"text":" part"}\n{"done":true}\n'));
+  writer.close();
+  assert.equal(await result,'First part');
+});
+
+test('nested endpoint indexes, legacy routes and JSON examples are usable', () => {
+  const docs = readIndex(JSON.stringify({
+    service: 'Inventory',
+    endpoints: {warehouses:{list:{method:'GET',path:'/api/warehouses',query:{name:'Main Hall'}},
+      create:{method:'post', path:'/api/warehouses', body:{name:'West'}}}},
+    routes: ['GET /api/health', 'POST /api/items {"name":"Example"}'],
+  }));
+  assert.equal(docs.endpoints.length,4);
+  assert.equal(docs.endpoints[0].path,'/api/warehouses?name=Main+Hall');
+  assert.equal(docs.endpoints[1].method,'POST');
+  assert.equal(JSON.parse(docs.endpoints[1].body).name,'West');
+  assert.equal(JSON.parse(docs.endpoints[3].body).name,'Example');
+});
+
+test('API explorer rejects invalid inputs before making a request', () => {
+  for (const path of ['//example.org','https://example.org','/api/:id','/api/{item}']) {
+    assert.throws(()=>prepareRequest('GET',path,'',''));
+  }
+  assert.throws(()=>prepareRequest('POST','/items','{bad',''), /Invalid JSON/);
+  assert.throws(()=>prepareRequest('GET','/items','','{"Host":"other"}'), /headers/);
+  assert.equal(prepareRequest('GET','/items?limit=2','ignored','').body,'');
+});
+
+import { chatMessages, discussionText, hasOpenPlan } from '../frontend/src/lib/chat.ts';
+
+test('planning keeps revisions and questions without sending or applying implementation output', () => {
+  const plan = 'Portfolio<plan><step>Add filters</step></plan>';
+  const artifact = '<boltArtifact><boltAction type="file" filePath="App.tsx">source</boltAction></boltArtifact>';
+  const history = [
+    { role: 'user', mode: 'plan', content: 'Design a portfolio' },
+    { role: 'model', mode: 'plan', content: plan + artifact },
+    { role: 'user', mode: 'plan', content: 'Add contact details' },
+    { role: 'model', mode: 'plan', content: 'Include contact details' },
+    { role: 'user', mode: 'ask', content: 'Which color?' },
+    { role: 'model', mode: 'ask', content: 'Lavender' },
+  ];
+  assert.equal(discussionText(plan + artifact, 'plan'), plan);
+  assert.equal(hasOpenPlan(history), true);
+  for (const mode of ['ask', 'plan']) {
+    const messages = chatMessages(history, mode, ['starter']);
+    assert.equal(messages.length, history.length);
+    assert.equal(messages[1].content, plan);
+  }
+  const build = chatMessages([...history, { role: 'user', content: 'Build this' }], 'build', ['starter']);
+  assert.deepEqual(build.map(m => m.content), [
+    'starter', 'Design a portfolio', plan, 'Add contact details', 'Include contact details',
+    'Which color?', 'Lavender', 'Build this',
+  ]);
+  history.push({ role: 'model', mode: 'build', content: artifact + '<summary>Created filters</summary>' });
+  assert.equal(hasOpenPlan(history), false);
+  assert.equal(chatMessages(history, 'plan', ['starter']).at(-1).content, 'Created filters\nApp.tsx');
+  assert.ok(chatMessages(history, 'build').at(-1).content.includes(artifact));
+});

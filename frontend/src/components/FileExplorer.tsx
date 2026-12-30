@@ -257,20 +257,20 @@ function FileExplorer({ onFileSelect, selectedFile, files, onFileRename }: FileE
           <div
             onClick={() => toggleFolder(node.path)}
             onMouseDown={(e) => e.preventDefault()}
-            className="flex items-center gap-2 px-2 py-1.5 hover:bg-[#21262d] cursor-pointer rounded group select-none min-w-0"
+            className="flex items-center gap-2 px-2 py-1.5 hover:bg-[var(--hover)] cursor-pointer rounded group select-none min-w-0"
             style={{ paddingLeft: `${depth * 12 + 8}px` }}
           >
             {isExpanded ? (
-              <ChevronDown className="w-4 h-4 text-gray-400 shrink-0" />
+              <ChevronDown className="w-4 h-4 text-[color:var(--muted)] shrink-0" />
             ) : (
-              <ChevronRight className="w-4 h-4 text-gray-400 shrink-0" />
+              <ChevronRight className="w-4 h-4 text-[color:var(--muted)] shrink-0" />
             )}
             {isExpanded ? (
-              <FolderOpen className="w-4 h-4 text-blue-400 shrink-0" />
+              <FolderOpen className="w-4 h-4 text-[color:var(--accent)] shrink-0" />
             ) : (
-              <Folder className="w-4 h-4 text-blue-400 shrink-0" />
+              <Folder className="w-4 h-4 text-[color:var(--accent)] shrink-0" />
             )}
-            <span className="text-sm text-gray-300 truncate min-w-0">{node.name}</span>
+            <span className="text-sm text-[color:var(--ink)] truncate min-w-0">{node.name}</span>
           </div>
           {isExpanded && node.children && (
             <div>{node.children.map((child) => renderNode(child, depth + 1))}</div>
@@ -283,12 +283,12 @@ function FileExplorer({ onFileSelect, selectedFile, files, onFileRename }: FileE
       <div
         key={node.path}
         onClick={() => renamingPath !== node.path && onFileSelect(node.path)}
-        className={`group flex items-center gap-2 px-2 py-1.5 hover:bg-[#21262d] cursor-pointer rounded transition-colors min-w-0 ${
-          isSelected ? 'bg-blue-600/20 border-l-2 border-blue-500' : ''
+        className={`group flex items-center gap-2 px-2 py-1.5 hover:bg-[var(--hover)] cursor-pointer rounded transition-colors min-w-0 ${
+          isSelected ? 'bg-[var(--tint)] border-l-2 border-[var(--accent)]' : ''
         }`}
         style={{ paddingLeft: `${depth * 12 + 28}px` }}
       >
-        <File className={`w-4 h-4 shrink-0 ${isSelected ? 'text-blue-400' : 'text-gray-400'}`} />
+        <File className={`w-4 h-4 shrink-0 ${isSelected ? 'text-[color:var(--accent)]' : 'text-[color:var(--muted)]'}`} />
         {renamingPath === node.path ? (
           <form
             className="flex min-w-0 flex-1 items-center gap-1"
@@ -306,14 +306,14 @@ function FileExplorer({ onFileSelect, selectedFile, files, onFileRename }: FileE
               onKeyDown={(event) => {
                 if (event.key === 'Escape') setRenamingPath(null);
               }}
-              className="min-w-0 flex-1 rounded bg-[#0f1319] px-1 text-sm text-white outline-none"
+              className="min-w-0 flex-1 rounded bg-[var(--base)] px-1 text-sm text-[color:var(--ink)] outline-none"
             />
             <button type="submit" aria-label="Confirm rename" className="text-green-400"><Check className="h-4 w-4" /></button>
-            <button type="button" aria-label="Cancel rename" onClick={() => setRenamingPath(null)} className="text-gray-400"><X className="h-4 w-4" /></button>
+            <button type="button" aria-label="Cancel rename" onClick={() => setRenamingPath(null)} className="text-[color:var(--muted)]"><X className="h-4 w-4" /></button>
           </form>
         ) : (
           <>
-            <span className={`text-sm truncate min-w-0 flex-1 ${isSelected ? 'text-blue-300 font-medium' : 'text-gray-300'}`}>
+            <span className={`text-sm truncate min-w-0 flex-1 ${isSelected ? 'text-[color:var(--accent)] font-medium' : 'text-[color:var(--ink)]'}`}>
               {node.name}
             </span>
             <button
@@ -323,7 +323,7 @@ function FileExplorer({ onFileSelect, selectedFile, files, onFileRename }: FileE
               }}
               aria-label={`Rename ${node.name}`}
               title="Rename file (include the extension)"
-              className="hidden group-hover:inline-flex text-gray-400 hover:text-white"
+              className="hidden group-hover:inline-flex text-[color:var(--muted)] hover:text-[color:var(--ink)]"
             >
               <Pencil className="h-3.5 w-3.5" />
             </button>
@@ -334,15 +334,15 @@ function FileExplorer({ onFileSelect, selectedFile, files, onFileRename }: FileE
   };
 
   return (
-    <div className="h-full flex flex-col bg-[#0d1117]">
+    <div className="h-full flex flex-col bg-[var(--panel)]">
       {/* Tabs */}
-      <div className="flex border-b border-[#30363d]">
+      <div className="flex border-b border-[var(--line)]">
         <button
-          onClick={() => setActiveTab('files')}
+          title="Files" onClick={() => setActiveTab('files')}
           className={`flex-1 px-4 py-2 text-sm font-medium transition-colors ${
             activeTab === 'files'
-              ? 'text-blue-400 border-b-2 border-blue-400 bg-[#161b22]'
-              : 'text-gray-400 hover:text-gray-300'
+              ? 'text-[color:var(--accent)] border-b-2 border-[var(--accent)] bg-[var(--raised)]'
+              : 'text-[color:var(--muted)] hover:text-[color:var(--ink)]'
           }`}
         >
           <div className="flex items-center justify-center gap-2">
@@ -351,11 +351,11 @@ function FileExplorer({ onFileSelect, selectedFile, files, onFileRename }: FileE
           </div>
         </button>
         <button
-          onClick={() => setActiveTab('search')}
+          title="Search" onClick={() => setActiveTab('search')}
           className={`flex-1 px-4 py-2 text-sm font-medium transition-colors ${
             activeTab === 'search'
-              ? 'text-blue-400 border-b-2 border-blue-400 bg-[#161b22]'
-              : 'text-gray-400 hover:text-gray-300'
+              ? 'text-[color:var(--accent)] border-b-2 border-[var(--accent)] bg-[var(--raised)]'
+              : 'text-[color:var(--muted)] hover:text-[color:var(--ink)]'
           }`}
         >
           <div className="flex items-center justify-center gap-2">
@@ -367,19 +367,19 @@ function FileExplorer({ onFileSelect, selectedFile, files, onFileRename }: FileE
 
       {/* Search Input */}
       {activeTab === 'search' && (
-        <div className="p-3 border-b border-[#30363d]">
-          <div className="flex items-center gap-2 bg-[#161b22] border border-[#30363d] rounded px-3 py-1.5">
-            <Search className="w-4 h-4 text-gray-500" />
+        <div className="p-3 border-b border-[var(--line)]">
+          <div className="flex items-center gap-2 bg-[var(--raised)] border border-[var(--line)] rounded px-3 py-1.5">
+            <Search className="w-4 h-4 text-[color:var(--muted)]" />
             <input
               type="text"
               placeholder="Search in files..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="flex-1 bg-transparent text-sm text-white placeholder-gray-500 focus:outline-none"
+              className="flex-1 min-w-0 bg-transparent text-sm text-[color:var(--ink)] placeholder-gray-500 focus:outline-none"
             />
           </div>
           {searchMatches.length > 0 && (
-            <div className="mt-2 text-xs text-gray-400">
+            <div className="mt-2 text-xs text-[color:var(--muted)]">
               {searchMatches.length} results in {Object.keys(groupMatchesByFile).length} files
             </div>
           )}
@@ -397,42 +397,42 @@ function FileExplorer({ onFileSelect, selectedFile, files, onFileRename }: FileE
         {activeTab === 'files' ? (
           <>
             <div className="mb-2 px-2 py-1">
-              <span className="text-xs font-semibold text-gray-500 uppercase">Files</span>
+              <span className="text-xs font-semibold text-[color:var(--muted)] uppercase">Files</span>
             </div>
             {fileStructure.map((node) => renderNode(node))}
           </>
         ) : (
           <>
             {searchQuery.trim() === '' ? (
-              <div className="text-center text-gray-500 text-sm mt-8">
+              <div className="text-center text-[color:var(--muted)] text-sm mt-8">
                 Enter a search term to find in files
               </div>
             ) : searchMatches.length === 0 ? (
-              <div className="text-center text-gray-500 text-sm mt-8">
+              <div className="text-center text-[color:var(--muted)] text-sm mt-8">
                 No results found
               </div>
             ) : (
               <div className="space-y-1">
                 {Object.entries(groupMatchesByFile).map(([filePath, matches]) => (
                   <div key={filePath} className="mb-3">
-                    <div className="flex items-center gap-2 px-2 py-1 text-sm text-gray-300 font-medium min-w-0">
-                      <File className="w-4 h-4 text-blue-400 shrink-0" />
+                    <div className="flex items-center gap-2 px-2 py-1 text-sm text-[color:var(--ink)] font-medium min-w-0">
+                      <File className="w-4 h-4 text-[color:var(--accent)] shrink-0" />
                       <span className="truncate min-w-0">{filePath}</span>
-                      <span className="text-xs text-gray-500">({matches.length})</span>
+                      <span className="text-xs text-[color:var(--muted)]">({matches.length})</span>
                     </div>
                     <div className="space-y-0.5">
                       {matches.map((match) => (
                         <div
                           key={`${match.filePath}-${match.line}`}
                           onClick={() => handleMatchSelect(match, match.matchIndex)}
-                          className={`px-2 py-1.5 ml-6 cursor-pointer rounded text-xs hover:bg-[#21262d] transition-colors ${
+                          className={`px-2 py-1.5 ml-6 cursor-pointer rounded text-xs hover:bg-[var(--hover)] transition-colors ${
                             selectedMatchIndex === match.matchIndex
-                              ? 'bg-blue-600/20 border-l-2 border-blue-500'
+                              ? 'bg-[var(--tint)] border-l-2 border-[var(--accent)]'
                               : ''
                           }`}
                         >
                           <div className="flex items-start gap-2">
-                            <span className="text-gray-300 truncate flex-1">
+                            <span className="text-[color:var(--ink)] truncate flex-1">
                               {match.lineContent}
                             </span>
                           </div>

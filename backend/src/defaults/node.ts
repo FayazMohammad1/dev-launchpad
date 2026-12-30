@@ -3,11 +3,17 @@ import { artifact, gitignore } from './artifact.js';
 export const nodeFiles = {
   '.gitignore': gitignore,
   '.env.example': 'PORT=3000',
-  'package.json': JSON.stringify({
-    name: 'launchpad-api', private: true, type: 'module',
-    scripts: { dev: 'node server/index.js', start: 'node server/index.js' },
-    dependencies: { express: '^5.2.1', dotenv: '^17.2.3' },
-  }, null, 2),
+  'package.json': JSON.stringify(
+    {
+      name: 'launchpad-api',
+      private: true,
+      type: 'module',
+      scripts: { dev: 'node server/index.js', start: 'node server/index.js' },
+      dependencies: { express: '^5.2.1', dotenv: '^17.2.3' },
+    },
+    null,
+    2,
+  ),
   'server/api.js': `import { Router } from 'express';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -44,7 +50,12 @@ app.use('/api', api);
 app.use('/api', (_, res) => res.status(404).json({ error: 'Unknown endpoint' }));
 app.get('/', (_, res) => res.json({
   service: 'Launchpad API',
-  routes: ['GET /api/health', 'GET /api/items', 'POST /api/items {"name":"Example"}']
+  description: 'Browse and create items in this workspace.',
+  endpoints: [
+    { method: 'GET', path: '/api/health', description: 'Check service health' },
+    { method: 'GET', path: '/api/items', description: 'List all items' },
+    { method: 'POST', path: '/api/items', description: 'Create an item', body: { name: 'Example' } }
+  ]
 }));
 
 app.listen(Number(process.env.PORT || 3000), '0.0.0.0', () => console.log('API ready'));
